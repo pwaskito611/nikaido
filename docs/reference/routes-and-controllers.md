@@ -83,7 +83,7 @@ by `Evaluation\Request\BacktestResultsRequest`; their meanings are covered by
 
 | Method and path | Middleware | Controller action | Input and response |
 |---|---|---|---|
-| `POST /api/engine/specific-pair-test` | `api` | `BacktestController@runSpecificPairTest` | `RunSpecificPairTestRequest` validates pair base/quote, date range, activity hours, excluded weekdays, and optional execution configuration. Runs synchronously without a PHP execution time limit; infrastructure-level request timeouts may still apply. Returns a JSON resource collection of per-candle decisions plus order history, capital values, quantity metadata, and execution configuration. No authentication middleware is registered. |
+| `POST /api/engine/specific-pair-test` | `api` | `BacktestController@runSpecificPairTest` | `RunSpecificPairTestRequest` validates pair base/quote, date range, activity hours, excluded weekdays, and optional execution configuration. Runs synchronously without a PHP execution time limit; infrastructure-level request timeouts may still apply. Returns a JSON resource collection of per-intrabar-event decisions plus order history, capital values, quantity metadata, and execution configuration. No authentication middleware is registered. |
 | `POST /api/data-import/candles` | `api`, `throttle:120,1` | `DataImportApiController@receive` | Requires the bearer token of an active import session and a `candles` array of 1–1000 entries. Each entry requires distinct `time` (`Y-m-d H:i:s`) and OHLC numeric values from 0 through 999999.999999; bid/ask OHLC are optional nullable values in the same range. Returns `{"imported": count}`; no matching active token returns JSON `401`. |
 
 The pushed-candle payload's price bounds and details are documented in

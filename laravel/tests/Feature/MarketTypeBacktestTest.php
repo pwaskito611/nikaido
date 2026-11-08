@@ -307,7 +307,7 @@ class MarketTypeBacktestTest extends TestCase
             ->assertSee('EUR/USD')
             ->assertSee('Capital movement')
             ->assertSee('Order history')
-            ->assertSee('Candle decisions')
+            ->assertSee('Intrabar decisions')
             ->assertSee('CLUSTER ANALYSIS')
             ->assertSee('Fluctuation Stress Test')
             ->assertSee('Monte Carlo Simulation')

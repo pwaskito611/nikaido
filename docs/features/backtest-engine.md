@@ -3,11 +3,11 @@
 ## Purpose and scope
 
 The backtest engine turns the strategy wired into Nikaido into a chronological,
-candle-based, event-driven simulation. For a single pair it loads history,
-obtains one strategy decision per candle, processes applicable orders, fills,
-exits, and resulting capital changes, then returns decision and order histories
-plus ending capital. It is a deterministic historical calculation for a fixed
-input and configuration; it is not a broker simulator or a live-equity
+intrabar event simulation. For a single pair it loads candle history, expands
+each candle into seven ordered price points, streams one strategy decision per
+point, processes orders and fills in that same order, then returns event-level
+decision and order histories plus ending capital. It is deterministic for
+fixed input and configuration; it is not a broker simulator or a live-equity
 accounting system.
 
 “Event-driven” here describes applying simulation state changes as the ordered
@@ -39,9 +39,9 @@ through 7 (Sunday).
 The pair repository loads at most 200 candles before `from` for indicator
 warm-up, then candles in the inclusive requested interval. Both groups are
 restricted to the selected timeframe and sorted by `price_date`, then row ID.
-Warm-up decisions are consumed to keep the strategy's indicator history
-aligned, but candles earlier than `from` are not simulated. No candle
-resampling, gap creation, or timezone conversion occurs.
+Every candle is expanded into five finite events. Warm-up events are consumed
+to align indicator history, but candles earlier than `from` are not simulated.
+No candle resampling, gap creation, or timezone conversion occurs.
 
 `SpecificPairTestConfig` independently checks non-empty base/quote, ordered
 dates, positive finite capital, positive optional IDs, and valid weekday
@@ -56,30 +56,35 @@ returned as a successful zero-trade simulation.
 flowchart TD
     A["Validate pair, timeframe, range, capital, and options"]
     B["Load up to 200 warm-up candles + in-range candles<br/>ordered by timestamp and ID"]
-    C["Generate one strategy decision per loaded candle"]
-    D["For each in-range candle in order"]
-    E["Evaluate an existing pending limit"]
-    F["Fill entry remainder; check stop/target or Close;<br/>record exit fills and costs"]
-    G["If flat, consider active-schedule Long/Short entry"]
-    H["Append decision and update strategy capital context"]
+    C["Expand each candle into seven ordered price events"]
+    D["For each in-range price event in order"]
+    E["Ask Strategy using prior closed candles and current point"]
+    F["Evaluate pending orders, entries, stops, targets, and Close"]
+    G["Record fills, costs, and volume for this event"]
+    H["Append event decision and update strategy capital context"]
     I["Return decisions, order histories, and ending capital"]
     A --> B --> C --> D --> E --> F --> G --> H --> D
     D --> I
 ```
 
-The strategy sees the full loaded close series, including the current candle.
-The example strategy computes its indicators from closes and can produce an
-entry decision for that same candle, while a market entry uses that candle's
-open. This timing is a look-ahead risk, not a guarantee of an executable
-open-price signal.
+Each Strategy event contains only candles completed before the current candle,
+plus the current intrabar point. Strategy never receives later points from the
+same candle. The bullish path is `Open → Low → MidLow → Midpoint → MidHigh →
+High → Close`; the bearish path is `Open → High → MidHigh → Midpoint → MidLow →
+Low → Close`. A doji uses the bullish
+path. Midpoint is the arithmetic midpoint of generic Low and High; bid/ask
+midpoint quotes are estimated from their corresponding Low/High fields or from
+the average observed candle spread when one side is missing. This is a
+simulation assumption, not reconstructed tick history.
 
-Within each candle, the process first works on an existing pending or open
-order, then considers a new entry if there was no active order at the start of
-the candle. A new market order is opened at the signal candle's open and is
-not checked against that candle's stop/target range in the same pass. A limit
-instruction remains pending until a later candle qualifies. Existing stop and
-target monitoring continues outside the active entry schedule; the schedule
-gates strategy decisions, not risk management.
+The candle's volume is split equally across its seven points; point volumes sum
+to the source candle volume. Volume-based partial fills use each point's
+capacity, while dynamic slippage uses the source candle range and current
+point volume/spread. Market orders fill at the current point's executable
+bid/ask or midpoint fallback. Limits, stops, and targets are evaluated in path
+order, so the first level crossed wins instead of a candle-wide stop-first
+rule. Existing stop and target monitoring continues outside the active entry
+schedule; the schedule gates Strategy decisions, not risk management.
 
 Only one active order/position or pending entry can exist in the single-pair
 process. The engine evaluates stop-loss before take-profit when both candle
@@ -88,6 +93,11 @@ the candle is in the active schedule, and only after a price exit has not
 already taken precedence. A `Close` uses the candle's open quote. See
 [order types](order-types.md) and [limit orders](limit-orders.md) for fill
 semantics.
+
+The example strategy calculates its indicators at candle `Close` and emits a
+pending entry at the next candle's `Open`; it returns `None` at intermediate
+phases. Rejected entry attempts are listed separately from accepted order
+history with the rejection reason and source (pair engine or shared portfolio).
 
 ## Capital, fills, and result state
 
@@ -114,17 +124,18 @@ provides a stable order even for duplicate timestamps, but duplicates remain
 bad input. Monte Carlo uses randomness separately; it does not affect the
 backtest.
 
-The engine rejects a strategy result that ends before the candles do, an entry
+The engine requires exactly five Strategy decisions per candle. The event
+iterator is bounded by the loaded candle count, so a short or overlong decision
+stream raises an error rather than driving unbounded simulation. Entries
 without positive quantity or stop/target, equal entry and stop prices, an
-unusable entry price, and an exit without a usable reference price. It raises
-on non-numeric closes in the included moving-average strategy. Missing candles
-are not interpolated. OHLC data cannot establish intrabar event order, so the
-engine's stop-first tie rule is an explicit adverse assumption. Stop and target
-fills use their level rather than reconstructing gap-through execution.
+unusable execution price, and exits without a usable reference price are
+rejected. Missing candles are not interpolated. OHLC data cannot establish
+actual tick order; the selected path is an explicit reproducible assumption,
+and gap-through execution remains approximate.
 
-The included strategy is evaluated over the full series before candle-by-candle
-execution. Some analyses use only closed trades or recorded exit events; they
-do not add unrealized P&L or recreate a complete intrabar equity curve.
+The included strategy is evaluated one event at a time. Some analyses use only
+closed trades or recorded exit events; they do not add unrealized P&L or
+recreate a complete intrabar equity curve.
 
 ## Verification and related documentation
 

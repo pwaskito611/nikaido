@@ -11,6 +11,7 @@ use App\Feature\Backtest\Data\BacktestDecision;
 use App\Feature\Backtest\Data\BacktestExecutionConfiguration;
 use App\Feature\Backtest\Data\BacktestOrderHistoryEntry;
 use App\Feature\Backtest\Data\BacktestPriceObservation;
+use App\Feature\Backtest\Data\IntrabarSimulationEvent;
 use App\Feature\Backtest\Data\SpecificPairBacktestResult;
 use App\Feature\Backtest\Data\StressTestPriceSource;
 use App\Feature\Backtest\Data\StressTestTimestamp;
@@ -25,9 +26,11 @@ use Exact\Collection\Vec;
 use Exact\Type\Option\Option;
 use Exact\Type\Tuple\Pair;
 use Gauss\Number\Number;
+use Generator;
 use Iterator;
 use IteratorIterator;
 use LogicException;
+use Nikaido\Strategy\Enums\IntrabarPhase;
 use Nikaido\Strategy\Enums\StrategySignal;
 use Nikaido\Strategy\Models\CashFlowDataCollection;
 use Nikaido\Strategy\Models\FundamentalDataCollection;
@@ -35,6 +38,7 @@ use Nikaido\Strategy\Models\NewsDataCollection;
 use Nikaido\Strategy\Models\RelatedMarketPairData;
 use Nikaido\Strategy\Models\StrategyDecision;
 use Nikaido\Strategy\Models\StrategyExecutionContext;
+use Nikaido\Strategy\Models\StrategyMarketEvent;
 use Traversable;
 use UnexpectedValueException;
 
@@ -44,11 +48,15 @@ class SpecificPairBacktestProcess
 
     private readonly TradeCostCalculator $tradeCostCalculator;
 
+    private readonly BuildIntrabarSimulationEventsProcess $buildIntrabarEvents;
+
     public function __construct(
         private readonly Strategy $strategy,
+        ?BuildIntrabarSimulationEventsProcess $buildIntrabarEvents = null,
     ) {
         $this->partialFill = new PartialFill;
         $this->tradeCostCalculator = new TradeCostCalculator;
+        $this->buildIntrabarEvents = $buildIntrabarEvents ?? new BuildIntrabarSimulationEventsProcess;
     }
 
     public function execute(
@@ -91,10 +99,13 @@ class SpecificPairBacktestProcess
             $contractSpecification->pnlPerPriceUnit(),
             $news,
         );
-        $decisions = $this->strategy->execute($candles, $context);
+        $strategyEvents = $this->buildIntrabarEvents->execute($candles);
+        $decisions = $this->strategy->execute($this->strategyEvents($strategyEvents), $context);
+        $events = $this->buildIntrabarEvents->execute($candles);
+        $decisions = $this->normalizeLegacyCandleDecisions($decisions, $candles->count());
 
         return $this->simulate(
-            $candles,
+            $events,
             $decisions,
             $config,
             $quantityUnit,
@@ -102,15 +113,16 @@ class SpecificPairBacktestProcess
             $contractSpecification,
             $context,
             $cashFlows,
+            $candles->count() * count(IntrabarPhase::cases()),
         );
     }
 
     /**
-     * @param  Vec<MarketPrice>  $candles
+     * @param  Generator<int, IntrabarSimulationEvent>  $events
      * @param  iterable<int, StrategyDecision>  $decisions
      */
     private function simulate(
-        Vec $candles,
+        Generator $events,
         iterable $decisions,
         SpecificPairTestConfig $config,
         string $quantityUnit,
@@ -118,6 +130,7 @@ class SpecificPairBacktestProcess
         CfdContractSpecification $contractSpecification,
         StrategyExecutionContext $context,
         CashFlowDataCollection $cashFlows,
+        int $expectedEventCount,
     ): SpecificPairBacktestResult {
         /** @var list<BacktestDecision> $results */
         $results = [];
@@ -136,21 +149,30 @@ class SpecificPairBacktestProcess
         $slippageCalculator = new SlippageCalculator($config->slippage);
         $decisionIterator = $this->decisionIterator($decisions);
         $decisionIterator->rewind();
+        $eventIndex = 0;
 
-        foreach ($candles as $index => $candle) {
-            if (! $decisionIterator->valid()) {
-                throw new UnexpectedValueException('The strategy must return one decision for every candle.');
+        while ($decisionIterator->valid()) {
+            if (! $events->valid()) {
+                throw new UnexpectedValueException('The strategy must return one decision for every intrabar price event.');
             }
 
+            $event = $events->current();
+            if (! $event instanceof IntrabarSimulationEvent) {
+                throw new UnexpectedValueException('Intrabar simulation yielded an invalid event.');
+            }
+            $sourceCandle = $event->sourceCandle;
+            $candle = $event->executionCandle;
             $currentDecision = $decisionIterator->current();
 
-            if ($candle->price_date < $config->from) {
+            if ($sourceCandle->price_date < $config->from) {
                 $decisionIterator->next();
+                $events->next();
+                $eventIndex++;
 
                 continue;
             }
 
-            $remainingCandleCapacity = $this->availableCandleCapacity($candle, $config);
+            $remainingEventCapacity = $this->availableCandleCapacity($candle, $config);
             $decision = $this->isActive($candle, $config)
                 ? $currentDecision
                 : null;
@@ -218,7 +240,7 @@ class SpecificPairBacktestProcess
                         $configuredQuantityMultiplier,
                         $contractSpecification,
                         $config,
-                        $remainingCandleCapacity,
+                        $remainingEventCapacity,
                         $slippageCalculator,
                         $rejectionReason,
                     );
@@ -244,9 +266,12 @@ class SpecificPairBacktestProcess
 
             if ($openOrderIndex !== null) {
                 $order = $orderHistory->at($openOrderIndex);
+                $exitWasPending = $order->pendingExitReason->isSome();
                 if (! $filledLimitThisCandle
-                    && $order->remainingEntryQuantity > 0 && $config->partialFill->enabled
-                    && $config->partialFill->unfilledOrderPolicy === UnfilledOrderPolicy::Keep) {
+                    && $order->remainingEntryQuantity > 0
+                    && $config->partialFill->enabled
+                    && ($config->partialFill->mode === PartialFillMode::Volume
+                        || $candle->intrabar_phase === IntrabarPhase::Open->value)) {
                     $signal = StrategySignal::from($order->signal);
                     $entry = $order->requestedEntryPrice === null
                         ? $this->entryPrice($candle, $signal)
@@ -256,7 +281,7 @@ class SpecificPairBacktestProcess
                             $order->requestedPositionSize,
                             $order->remainingEntryQuantity,
                             $config,
-                            $remainingCandleCapacity,
+                            $remainingEventCapacity,
                         );
                         if ($fillQuantity > 0) {
                             $entryPrice = $this->applySlippage(
@@ -292,6 +317,14 @@ class SpecificPairBacktestProcess
                     }
                 }
 
+                if ($candle->intrabar_phase === IntrabarPhase::Close->value
+                    && $order->remainingEntryQuantity > 0
+                    && $config->partialFill->enabled
+                    && $config->partialFill->unfilledOrderPolicy === UnfilledOrderPolicy::Cancel) {
+                    $order->cancelledEntryQuantity += $order->remainingEntryQuantity;
+                    $order->remainingEntryQuantity = 0.0;
+                }
+
                 if (! $filledLimitThisCandle) {
                     $this->updateClosestToStopLoss($order, $candle);
                     $this->updateClosestToTakeProfit($order, $candle);
@@ -322,14 +355,20 @@ class SpecificPairBacktestProcess
                     if ($referencePrice === null) {
                         throw new UnexpectedValueException('Cannot calculate trade profit or loss without a closing price.');
                     }
-                    $fillQuantity = $this->fillQuantity(
-                        $order->pendingExitRequestedQuantity->getOrElseThrow(
-                            new LogicException('An exit request must retain its requested quantity while filling.'),
-                        ),
-                        $order->remainingPositionSize,
-                        $config,
-                        $remainingCandleCapacity,
-                    );
+                    $canRetryExit = ! $config->partialFill->enabled
+                        || $config->partialFill->mode === PartialFillMode::Volume
+                        || ! $exitWasPending
+                        || $candle->intrabar_phase === IntrabarPhase::Open->value;
+                    $fillQuantity = $canRetryExit
+                        ? $this->fillQuantity(
+                            $order->pendingExitRequestedQuantity->getOrElseThrow(
+                                new LogicException('An exit request must retain its requested quantity while filling.'),
+                            ),
+                            $order->remainingPositionSize,
+                            $config,
+                            $remainingEventCapacity,
+                        )
+                        : 0.0;
                     if ($fillQuantity > 0) {
                         $exitPrice = $this->applySlippage(
                             $referencePrice,
@@ -415,7 +454,7 @@ class SpecificPairBacktestProcess
                         $configuredQuantityMultiplier,
                         $contractSpecification,
                         $config,
-                        $remainingCandleCapacity,
+                        $remainingEventCapacity,
                         $slippageCalculator,
                         $rejectionReason,
                     );
@@ -429,6 +468,14 @@ class SpecificPairBacktestProcess
                         $openOrderIndex = $orderHistory->count() - 1;
                         $entryDecisionIndex = $decisionIndex;
                         $decisionStatuses[$decisionIndex] = $order->entryStatus();
+                        if ($candle->intrabar_phase === IntrabarPhase::Close->value
+                            && $order->remainingEntryQuantity > 0
+                            && $config->partialFill->enabled
+                            && $config->partialFill->unfilledOrderPolicy === UnfilledOrderPolicy::Cancel) {
+                            $order->cancelledEntryQuantity += $order->remainingEntryQuantity;
+                            $order->remainingEntryQuantity = 0.0;
+                            $decisionStatuses[$decisionIndex] = $order->entryStatus();
+                        }
                     }
                 }
             }
@@ -452,6 +499,14 @@ class SpecificPairBacktestProcess
 
             $context->currentCapital = $currentCapital;
             $decisionIterator->next();
+            $events->next();
+            $eventIndex++;
+        }
+
+        if ($eventIndex !== $expectedEventCount) {
+            throw new UnexpectedValueException(
+                "The strategy must return one decision for every intrabar price event; expected {$expectedEventCount}, processed {$eventIndex}.",
+            );
         }
 
         return new SpecificPairBacktestResult(
@@ -597,10 +652,6 @@ class SpecificPairBacktestProcess
             $order->recordEntryTradeCosts($fillCosts);
             $capital = (float) Number::of($capital)->sub($this->sumCosts($fillCosts))->value();
         }
-        if ($config->partialFill->enabled && $config->partialFill->unfilledOrderPolicy === UnfilledOrderPolicy::Cancel) {
-            $order->cancelledEntryQuantity += $order->remainingEntryQuantity;
-            $order->remainingEntryQuantity = 0.0;
-        }
 
         return Pair::of(Option::some($order), $capital);
     }
@@ -695,23 +746,16 @@ class SpecificPairBacktestProcess
         float $limitPrice,
     ): ?Pair {
         $isBuy = $signal === StrategySignal::Long;
-
-        $triggerField = $isBuy ? 'ask_low' : 'bid_high';
-        $triggerFallback = $isBuy ? $candle->low : $candle->high;
-        $triggerValue = is_numeric($candle->{$triggerField}) ? $candle->{$triggerField} : $triggerFallback;
-        if (! is_numeric($triggerValue)
-            || ($isBuy ? (float) $triggerValue > $limitPrice : (float) $triggerValue < $limitPrice)) {
+        $observation = $this->observedIntrabarPrice($candle, $isBuy ? 'ask' : 'bid');
+        $pointPrice = $observation->first()->getOrNull();
+        if ($pointPrice === null || ($isBuy ? $pointPrice > $limitPrice : $pointPrice < $limitPrice)) {
             return null;
         }
 
-        $openField = $isBuy ? 'ask_open' : 'bid_open';
-        $openValue = is_numeric($candle->{$openField}) ? $candle->{$openField} : $candle->open;
-        $openIsBetter = is_numeric($openValue)
-            && ($isBuy ? (float) $openValue <= $limitPrice : (float) $openValue >= $limitPrice);
-        $referencePrice = $openIsBetter ? (float) $openValue : $limitPrice;
-        $priceSource = $openIsBetter
-            ? (is_numeric($candle->{$openField}) ? $openField : 'open')
-            : (is_numeric($candle->{$triggerField}) ? $triggerField : ($isBuy ? 'low' : 'high'));
+        $isOpen = $candle->intrabar_phase === IntrabarPhase::Open->value;
+        $openIsBetter = $isOpen && ($isBuy ? $pointPrice <= $limitPrice : $pointPrice >= $limitPrice);
+        $referencePrice = $openIsBetter ? $pointPrice : $limitPrice;
+        $priceSource = $observation->second();
 
         return Pair::of($referencePrice, $priceSource);
     }
@@ -771,84 +815,56 @@ class SpecificPairBacktestProcess
     private function updateClosestToStopLoss(BacktestOrderHistoryEntry $order, MarketPrice $candle): void
     {
         $isLong = $order->signal === StrategySignal::Long->value;
-        $closeQuote = $isLong ? $candle->bid_close : $candle->ask_close;
-        $stopQuote = $isLong ? $candle->bid_low : $candle->ask_high;
-        $candidates = [
-            is_numeric($closeQuote) ? ($isLong ? 'bid_close' : 'ask_close') : 'close' => is_numeric($closeQuote)
-                ? $closeQuote
-                : $candle->close,
-            is_numeric($stopQuote) ? ($isLong ? 'bid_low' : 'ask_high') : ($isLong ? 'low' : 'high') => is_numeric($stopQuote)
-                ? $stopQuote
-                : ($isLong ? $candle->low : $candle->high),
-        ];
+        $observation = $this->observedIntrabarPrice($candle, $isLong ? 'bid' : 'ask');
+        $value = $observation->first()->getOrNull();
+        if ($value === null) {
+            return;
+        }
 
-        foreach ($candidates as $source => $value) {
-            if (! is_numeric($value)) {
-                continue;
+        $distance = round(abs($value - $order->stopLoss), 6);
+        $previous = $order->closestToStopLoss->getOrNull();
+        if ($previous === null || $distance < $previous->distance->getOrElse(0.0)) {
+            $priceSource = StressTestPriceSource::tryFrom($observation->second());
+            if ($priceSource === null) {
+                throw new UnexpectedValueException('Unsupported intrabar stop observation source.');
             }
-
-            $price = (float) $value;
-            $distance = round(abs($price - $order->stopLoss), 6);
-            $previous = $order->closestToStopLoss->getOrNull();
-
-            if ($previous === null || $distance < $previous->distance->getOrElse(0.0)) {
-                $priceSource = StressTestPriceSource::tryFrom($source);
-                if ($priceSource === null) {
-                    throw new UnexpectedValueException("Unsupported backtest price source: {$source}.");
-                }
-                $order->closestToStopLoss = Option::some(new BacktestPriceObservation(
-                    $price,
-                    StressTestTimestamp::fromPersistedValue(
-                        $candle->price_date->format('Y-m-d H:i:s'),
-                        'backtest observation date',
-                    )->getOrElseThrow(new LogicException('A valid candle timestamp was expected.')),
-                    $priceSource,
-                    Option::some($distance),
-                ));
-            }
+            $order->closestToStopLoss = Option::some(new BacktestPriceObservation(
+                $value,
+                StressTestTimestamp::fromPersistedValue(
+                    $candle->price_date->format('Y-m-d H:i:s'),
+                    'backtest observation date',
+                )->getOrElseThrow(new LogicException('A valid candle timestamp was expected.')),
+                $priceSource,
+                Option::some($distance),
+            ));
         }
     }
 
     private function updateClosestToTakeProfit(BacktestOrderHistoryEntry $order, MarketPrice $candle): void
     {
         $isLong = $order->signal === StrategySignal::Long->value;
-        $closeQuote = $isLong ? $candle->bid_close : $candle->ask_close;
-        $takeProfitQuote = $isLong ? $candle->bid_high : $candle->ask_low;
-        $closeSource = is_numeric($closeQuote) ? ($isLong ? 'bid_close' : 'ask_close') : 'close';
-        $takeProfitSource = is_numeric($takeProfitQuote)
-            ? ($isLong ? 'bid_high' : 'ask_low')
-            : ($isLong ? 'high' : 'low');
-        $candidates = [
-            $closeSource => is_numeric($closeQuote) ? $closeQuote : $candle->close,
-            $takeProfitSource => is_numeric($takeProfitQuote)
-                ? $takeProfitQuote
-                : ($isLong ? $candle->high : $candle->low),
-        ];
+        $observation = $this->observedIntrabarPrice($candle, $isLong ? 'bid' : 'ask');
+        $value = $observation->first()->getOrNull();
+        if ($value === null) {
+            return;
+        }
 
-        foreach ($candidates as $source => $value) {
-            if (! is_numeric($value)) {
-                continue;
+        $distance = round(abs($value - $order->takeProfit), 6);
+        $previous = $order->closestToTakeProfit->getOrNull();
+        if ($previous === null || $distance < $previous->distance->getOrElse(0.0)) {
+            $priceSource = StressTestPriceSource::tryFrom($observation->second());
+            if ($priceSource === null) {
+                throw new UnexpectedValueException('Unsupported intrabar take-profit observation source.');
             }
-
-            $price = (float) $value;
-            $distance = round(abs($price - $order->takeProfit), 6);
-            $previous = $order->closestToTakeProfit->getOrNull();
-
-            if ($previous === null || $distance < $previous->distance->getOrElse(0.0)) {
-                $priceSource = StressTestPriceSource::tryFrom($source);
-                if ($priceSource === null) {
-                    throw new UnexpectedValueException("Unsupported backtest price source: {$source}.");
-                }
-                $order->closestToTakeProfit = Option::some(new BacktestPriceObservation(
-                    $price,
-                    StressTestTimestamp::fromPersistedValue(
-                        $candle->price_date->format('Y-m-d H:i:s'),
-                        'backtest observation date',
-                    )->getOrElseThrow(new LogicException('A valid candle timestamp was expected.')),
-                    $priceSource,
-                    Option::some($distance),
-                ));
-            }
+            $order->closestToTakeProfit = Option::some(new BacktestPriceObservation(
+                $value,
+                StressTestTimestamp::fromPersistedValue(
+                    $candle->price_date->format('Y-m-d H:i:s'),
+                    'backtest observation date',
+                )->getOrElseThrow(new LogicException('A valid candle timestamp was expected.')),
+                $priceSource,
+                Option::some($distance),
+            ));
         }
     }
 
@@ -914,23 +930,16 @@ class SpecificPairBacktestProcess
     private function getPriceExitReason(BacktestOrderHistoryEntry $order, MarketPrice $candle): ?string
     {
         $isLong = $order->signal === StrategySignal::Long->value;
-        $stopPrice = $isLong ? $candle->bid_low : $candle->ask_high;
-        $stopFallback = $isLong ? $candle->low : $candle->high;
-        $takeProfitPrice = $isLong ? $candle->bid_high : $candle->ask_low;
-        $takeProfitFallback = $isLong ? $candle->high : $candle->low;
-        $stopPrice = is_numeric($stopPrice) ? $stopPrice : $stopFallback;
-        $takeProfitPrice = is_numeric($takeProfitPrice) ? $takeProfitPrice : $takeProfitFallback;
+        $point = $this->observedIntrabarPrice($candle, $isLong ? 'bid' : 'ask')->first()->getOrNull();
+        if ($point === null) {
+            return null;
+        }
 
-        if (is_numeric($stopPrice) && ($isLong
-            ? (float) $stopPrice <= $order->stopLoss
-            : (float) $stopPrice >= $order->stopLoss)) {
-            // OHLC cannot show which level was touched first, so prefer the adverse exit.
+        if ($isLong ? $point <= $order->stopLoss : $point >= $order->stopLoss) {
             return 'stop_loss';
         }
 
-        if (is_numeric($takeProfitPrice) && ($isLong
-            ? (float) $takeProfitPrice >= $order->takeProfit
-            : (float) $takeProfitPrice <= $order->takeProfit)) {
+        if ($isLong ? $point >= $order->takeProfit : $point <= $order->takeProfit) {
             return 'take_profit';
         }
 
@@ -959,14 +968,9 @@ class SpecificPairBacktestProcess
     private function marketOpenPrice(BacktestOrderHistoryEntry $order, MarketPrice $candle): Pair
     {
         $isLong = $order->signal === StrategySignal::Long->value;
-        $quote = $isLong ? $candle->bid_open : $candle->ask_open;
-        $source = is_numeric($quote) ? ($isLong ? 'bid_open' : 'ask_open') : 'open';
-        $open = is_numeric($quote) ? $quote : $candle->open;
+        $observation = $this->observedIntrabarPrice($candle, $isLong ? 'bid' : 'ask');
 
-        return Pair::of(
-            is_numeric($open) ? Option::some((float) $open) : Option::none(),
-            $source,
-        );
+        return Pair::of($observation->first(), $observation->second());
     }
 
     private function applySlippage(
@@ -999,18 +1003,41 @@ class SpecificPairBacktestProcess
      */
     private function entryPrice(MarketPrice $candle, StrategySignal $signal): Pair
     {
-        $quoteName = $signal === StrategySignal::Long ? 'ask_open' : 'bid_open';
-        $quote = $candle->{$quoteName};
-
-        if (is_numeric($quote)) {
-            return Pair::of((float) $quote, $quoteName);
+        $quoteSide = $signal === StrategySignal::Long ? 'ask' : 'bid';
+        $observation = $this->observedIntrabarPrice($candle, $quoteSide);
+        $price = $observation->first()->getOrNull();
+        if ($price === null) {
+            throw new UnexpectedValueException("Cannot open an order because the intrabar point has no usable {$quoteSide} or midpoint price.");
         }
 
-        if (is_numeric($candle->open)) {
-            return Pair::of((float) $candle->open, 'open');
+        return Pair::of($price, $observation->second());
+    }
+
+    /** @return Pair<Option<float>, string> */
+    private function observedIntrabarPrice(MarketPrice $candle, string $quoteSide): Pair
+    {
+        $suffix = match ($candle->intrabar_phase ?? null) {
+            'open' => 'open',
+            'low' => 'low',
+            'mid_low' => 'mid_low',
+            'midpoint' => 'midpoint',
+            'mid_high' => 'mid_high',
+            'high' => 'high',
+            'close' => 'close',
+            default => 'close',
+        };
+        $quoteField = $quoteSide.'_'.$suffix;
+        $quote = $candle->{$quoteField};
+        if (is_numeric($quote) && is_finite((float) $quote)) {
+            return Pair::of(Option::some((float) $quote), $quoteField);
         }
 
-        throw new UnexpectedValueException("Cannot open an order because the candle has no usable {$quoteName} price.");
+        $generic = $candle->{$suffix};
+
+        return Pair::of(
+            is_numeric($generic) && is_finite((float) $generic) ? Option::some((float) $generic) : Option::none(),
+            $suffix,
+        );
     }
 
     private function isActive(MarketPrice $candle, SpecificPairTestConfig $config): bool
@@ -1043,5 +1070,63 @@ class SpecificPairBacktestProcess
         }
 
         throw new UnexpectedValueException('Strategy decisions must be provided as an iterator.');
+    }
+
+    /**
+     * @param  Generator<int, IntrabarSimulationEvent>  $events
+     * @return Generator<int, StrategyMarketEvent>
+     */
+    private function strategyEvents(Generator $events): Generator
+    {
+        foreach ($events as $event) {
+            yield $event->strategyEvent;
+        }
+    }
+
+    /**
+     * @param  Generator<int, IntrabarSimulationEvent>  $events
+     * @param  iterable<int, StrategyDecision>  $decisions
+     * @return iterable<int, StrategyDecision>
+     */
+    private function normalizeLegacyCandleDecisions(
+        iterable $decisions,
+        int $candleCount,
+    ): iterable {
+        if ($decisions instanceof Generator) {
+            return $decisions;
+        }
+        if ($decisions instanceof Vec) {
+            $legacyDecisions = $decisions;
+        } elseif ($decisions instanceof Traversable) {
+            $legacyDecisions = Vec::fromArray(iterator_to_array($decisions, false));
+        } elseif (is_array($decisions)) {
+            $legacyDecisions = Vec::fromArray($decisions);
+        } else {
+            return $decisions;
+        }
+
+        if ($legacyDecisions->count() === $candleCount * count(IntrabarPhase::cases())) {
+            return $legacyDecisions;
+        }
+        if ($legacyDecisions->count() !== $candleCount) {
+            throw new UnexpectedValueException('Strategies must return one decision per intrabar event or one legacy decision per candle.');
+        }
+
+        return $this->expandLegacyCandleDecisions($legacyDecisions);
+    }
+
+    /**
+     * @param  Vec<StrategyDecision>  $decisions
+     * @return Generator<int, StrategyDecision>
+     */
+    private function expandLegacyCandleDecisions(Vec $decisions): Generator
+    {
+        $noDecision = new StrategyDecision(StrategySignal::None, null, null);
+
+        foreach ($decisions as $decision) {
+            foreach (IntrabarPhase::cases() as $phase) {
+                yield $phase === IntrabarPhase::Open ? $decision : $noDecision;
+            }
+        }
     }
 }

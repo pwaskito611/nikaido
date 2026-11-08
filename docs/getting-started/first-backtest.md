@@ -26,9 +26,10 @@ The Workbench submits a specific pair, timeframe, date range, capital, and
 execution settings to the backtest action. The action loads ordered market
 candles and up to 200 earlier candles for strategy warm-up. The injected
 `Strategy` currently wraps the example 20/50 EMA crossover with a 200-period
-trend filter. It returns one decision per candle. The process evaluates those
-decisions against the candle data, manages orders and positions, and returns
-trade and capital history for the result page.
+trend filter. The engine expands every candle to seven ordered intrabar points;
+the strategy returns one decision for each point using completed candle
+history and the current point. The process evaluates orders at those points,
+manages positions, and returns trade and capital history for the result page.
 
 There is no strategy selector in the current UI. The moving-average strategy is
 the strategy currently wired into the engine. A single-pair result is kept in

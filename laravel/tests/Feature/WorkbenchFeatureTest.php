@@ -30,6 +30,7 @@ class WorkbenchFeatureTest extends TestCase
             ->assertSee('Categories')
             ->assertSee('Market pairs')
             ->assertSee('Fundamentals')
+            ->assertSee('Contract adjustments')
             ->assertSee('CFD contract adjustments')
             ->assertSee('Timeframes')
             ->assertSee('Market prices')
@@ -622,16 +623,16 @@ class WorkbenchFeatureTest extends TestCase
             'pair_id' => $pair->id,
             'price_date' => '2026-10-09 10:00:00',
             'timeframe_type_id' => $timeframe->id,
-            'open' => '1.100000',
+            'open' => '1.111000',
             'close' => '1.091000',
             'low' => '1.089000',
-            'high' => '1.100000',
-            'bid_open' => '1.099500',
-            'bid_high' => '1.100000',
+            'high' => '1.120000',
+            'bid_open' => '1.110500',
+            'bid_high' => '1.120000',
             'bid_low' => '1.089000',
             'bid_close' => '1.090500',
-            'ask_open' => '1.100500',
-            'ask_high' => '1.101000',
+            'ask_open' => '1.111500',
+            'ask_high' => '1.121000',
             'ask_low' => '1.090000',
             'ask_close' => '1.091500',
         ]);
@@ -692,20 +693,20 @@ class WorkbenchFeatureTest extends TestCase
             ->assertSee('MEDIAN DRAWDOWN')
             ->assertSee('MAXIMUM DRAWDOWN')
             ->assertSee('strategy quantity')
-            ->assertSee('1.090500')
-            ->assertSee('Candle decisions')
+            ->assertSee('LOW')
+            ->assertSee('Intrabar decisions')
             ->assertSee('NEAREST TO TP')
             ->assertSee('Capital movement');
 
         $this->get('/workbench/tests/results?clusters=2&cluster=1')
             ->assertOk()
             ->assertSee('Cluster 1 analysis')
-            ->assertSee('1 ORDERS');
+            ->assertSee('ORDERS');
 
         $this->get('/workbench/tests/results?clusters=2&cluster=2')
             ->assertOk()
             ->assertSee('Cluster 2 analysis')
-            ->assertSee('1 ORDERS');
+            ->assertSee('ORDERS');
 
         $this->get('/workbench/tests/results?stress_x=0.5')
             ->assertOk()

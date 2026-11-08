@@ -11,7 +11,7 @@ class NikaidoProcessManager
 {
     private const PROCESSES = [
         'server' => ['serve'],
-        'worker' => ['queue:work'],
+        'worker' => ['nikaido:worker-supervisor'],
     ];
 
     public function startServer(string $host, int $port): int
@@ -86,7 +86,12 @@ class NikaidoProcessManager
 
     public function startWorker(): int
     {
-        return $this->start('worker', ['queue:work', '--tries=1', '--timeout=0']);
+        $existingPid = $this->readPid('worker');
+        if ($existingPid !== null && $this->isLegacyWorker($existingPid)) {
+            $this->stop('worker');
+        }
+
+        return $this->start('worker', ['nikaido:worker-supervisor']);
     }
 
     /**
@@ -204,7 +209,20 @@ class NikaidoProcessManager
         $arguments = explode("\0", $commandLine);
 
         return in_array($this->artisanPath(), $arguments, true)
-            && in_array(self::PROCESSES[$name][0], $arguments, true);
+            && (in_array(self::PROCESSES[$name][0], $arguments, true)
+                || ($name === 'worker' && in_array('queue:work', $arguments, true)));
+    }
+
+    private function isLegacyWorker(int $pid): bool
+    {
+        $commandLine = @file_get_contents("/proc/{$pid}/cmdline");
+        if (! is_string($commandLine) || $commandLine === '') {
+            return false;
+        }
+        $arguments = explode("\0", $commandLine);
+
+        return in_array($this->artisanPath(), $arguments, true)
+            && in_array('queue:work', $arguments, true);
     }
 
     private function waitForServer(int $pid, string $host, int $port): void

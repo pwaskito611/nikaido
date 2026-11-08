@@ -19,6 +19,7 @@ use DateTimeImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Nikaido\Strategy\Enums\IntrabarPhase;
 use Nikaido\Strategy\Enums\StrategySignal;
 use Nikaido\Strategy\Models\StrategyDecision;
 use Nikaido\Strategy\Models\StrategyExecutionContext;
@@ -236,8 +237,10 @@ class RelatedMarketPairsTest extends TestCase
                 $this->calls++;
                 $this->context = $context;
                 $decisions = [];
-                foreach ($candles as $index => $_candle) {
-                    $this->primaryCandleCount++;
+                foreach ($candles as $index => $event) {
+                    if ($event->current->phase === IntrabarPhase::Open) {
+                        $this->primaryCandleCount++;
+                    }
                     $decisions[$index] = new StrategyDecision(StrategySignal::None, null, null);
                 }
 

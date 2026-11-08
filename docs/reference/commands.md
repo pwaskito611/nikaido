@@ -13,7 +13,7 @@ For PHP, frontend, database-driver, and environment setup requirements, see
 
 | Command | Arguments and options | Effect |
 |---|---|---|
-| `php artisan nikaido:start` | `--host=127.0.0.1`, `--port=8000` | Starts Laravel's development server and a `queue:work` worker as managed child processes. |
+| `php artisan nikaido:start` | `--host=127.0.0.1`, `--port=8000` | Starts Laravel's development server and a supervised queue worker. |
 | `php artisan nikaido:stop` | None | Stops the managed worker and server, if running. |
 
 `--host` must not be empty. `--port` must parse as an integer from 1 through
@@ -21,7 +21,8 @@ For PHP, frontend, database-driver, and environment setup requirements, see
 address validation.
 
 The start and stop commands require Linux, `/proc`, the PHP POSIX extension,
-and `nohup`. The manager records PIDs and writes logs to
+and `nohup`. Starting the supervised worker also requires the PHP PCNTL
+extension. The manager records PIDs and writes logs to
 `laravel/storage/logs/nikaido-server.log` and
 `laravel/storage/logs/nikaido-worker.log`.
 Startup errors are reported by the command; if starting either process fails,
@@ -29,8 +30,11 @@ the manager attempts to stop any process it started during that invocation.
 Stopping sends `SIGTERM` first and can escalate to `SIGKILL` if necessary.
 These are development process helpers, not a production process supervisor.
 
-The worker started by `nikaido:start` runs `queue:work --tries=1 --timeout=0`.
-Market-type backtests require a queue connection other than `sync`; see
+The supervisor runs `php artisan queue:work --tries=1 --timeout=0` and restarts
+the worker one second after it exits. This restarts the worker process, but does
+not retry a job Laravel has already marked failed; job retry behavior remains
+controlled by `--tries=1` and the queue connection. Market-type backtests require
+a queue connection other than `sync`; see
 [Concurrency](../features/concurrency.md).
 
 ## Setup and development

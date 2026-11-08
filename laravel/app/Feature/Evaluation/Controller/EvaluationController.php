@@ -38,6 +38,8 @@ class EvaluationController
         LoadMarketTypeOverallEvaluationAction $loadEvaluation,
         PrepareBacktestEvaluationPageAction $preparePage,
     ): View {
+        set_time_limit(0);
+
         $overall = $loadEvaluation->execute($marketTypeBacktestRun);
 
         return view('workbench.tests.results', $preparePage->execute(

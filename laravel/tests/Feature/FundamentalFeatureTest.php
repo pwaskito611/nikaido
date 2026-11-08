@@ -22,6 +22,7 @@ use DateTimeImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Nikaido\Strategy\Enums\IntrabarPhase;
 use Nikaido\Strategy\Enums\StrategySignal;
 use Nikaido\Strategy\Models\StrategyDecision;
 use Nikaido\Strategy\Models\StrategyExecutionContext;
@@ -215,10 +216,12 @@ class FundamentalFeatureTest extends TestCase
             {
                 $this->context = $context;
                 $decisions = [];
-                foreach ($candles as $index => $candle) {
+                foreach ($candles as $index => $event) {
                     $economy = $context->fundamentals()->get($this->fundamentalId);
-                    $latest = $economy?->latestAvailable('CPI', $candle->price_date);
-                    $this->latestCpiByCandle[] = $latest === null ? null : (float) $latest->value;
+                    $latest = $economy?->latestAvailable('CPI', $event->current->timestamp);
+                    if ($event->current->phase === IntrabarPhase::Open) {
+                        $this->latestCpiByCandle[] = $latest === null ? null : (float) $latest->value;
+                    }
                     $decisions[$index] = new StrategyDecision(StrategySignal::None, null, null);
                 }
 

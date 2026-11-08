@@ -51,8 +51,10 @@ class RunSpecificPairBacktestActionFeatureTest extends TestCase
             ),
         );
 
-        $this->assertCount(1, $results->decisions);
+        $this->assertCount(7, $results->decisions);
         $this->assertSame($activeCandle->id, $results->decisions->first()->candle->id);
+        $this->assertSame('open', $results->decisions->first()->candle->intrabar_phase);
+        $this->assertSame('close', $results->decisions->last()->candle->intrabar_phase);
         $this->assertSame('2026-10-09 08:59:00', $passiveCandle->fresh()->price_date->format('Y-m-d H:i:s'));
         $this->assertFalse($results->decisions->first()->entered);
         $this->assertTrue($results->orders->isEmpty());
@@ -89,7 +91,7 @@ class RunSpecificPairBacktestActionFeatureTest extends TestCase
             marketPairId: $selectedPair->id,
         ));
 
-        $this->assertCount(1, $results->decisions);
+        $this->assertCount(7, $results->decisions);
         $this->assertSame($selectedCandle->id, $results->decisions->first()->candle->id);
     }
 

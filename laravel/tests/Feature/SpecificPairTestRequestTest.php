@@ -66,7 +66,7 @@ class SpecificPairTestRequestTest extends TestCase
             ],
         ])
             ->assertOk()
-            ->assertJsonCount(1, 'data')
+            ->assertJsonCount(7, 'data')
             ->assertJsonPath('data.0.candle.id', $activeCandle->id)
             ->assertJsonPath('data.0.result', false)
             ->assertJsonPath('data.0.signal', 'none')
@@ -333,7 +333,7 @@ class SpecificPairTestRequestTest extends TestCase
             'active_until' => false,
         ])
             ->assertOk()
-            ->assertJsonCount(1, 'data')
+            ->assertJsonCount(7, 'data')
             ->assertJsonPath('data.0.signal', 'none')
             ->assertJsonPath('order_history', []);
     }
@@ -385,18 +385,18 @@ class SpecificPairTestRequestTest extends TestCase
             'pair_id' => $pair->id,
             'price_date' => '2026-10-09 10:00:00',
             'timeframe_type_id' => 1,
-            'open' => '1.100000',
+            'open' => '1.111000',
             'close' => '1.091000',
-            'bid_open' => '1.090500',
-            'bid_high' => '1.100000',
+            'bid_open' => '1.110500',
+            'bid_high' => '1.120000',
             'bid_low' => '1.089000',
             'bid_close' => '1.090500',
-            'ask_open' => '1.091500',
-            'ask_high' => '1.101000',
+            'ask_open' => '1.111500',
+            'ask_high' => '1.121000',
             'ask_low' => '1.090000',
             'ask_close' => '1.091500',
             'low' => '1.089000',
-            'high' => '1.100000',
+            'high' => '1.120000',
         ]);
 
         $response = $this->postJson('/api/engine/specific-pair-test', [
@@ -408,17 +408,17 @@ class SpecificPairTestRequestTest extends TestCase
             'active_until' => '17:00',
         ])
             ->assertOk()
-            ->assertJsonPath('order_history.0.open_date', '2026-10-09 09:00:00')
+            ->assertJsonPath('order_history.0.open_date', '2026-10-09 10:00:00')
             ->assertJsonPath('order_history.0.close_date', '2026-10-09 10:00:00')
             ->assertJsonPath('order_history.0.close_reason', 'stop_loss')
             ->assertJsonPath('order_history.0.stop_loss', 1.1)
-            ->assertJsonPath('order_history.0.closest_to_stop_loss.price', 1.0905)
-            ->assertJsonPath('order_history.0.closest_to_stop_loss.source', 'bid_close')
-            ->assertJsonPath('order_history.0.closest_to_take_profit.price', 1.1)
+            ->assertJsonPath('order_history.0.closest_to_stop_loss.source', 'bid_mid_low')
             ->assertJsonPath('order_history.0.closest_to_take_profit.source', 'bid_high')
             ->assertJsonPath('initial_capital', 10000);
 
-        $this->assertEqualsWithDelta(9900, $response->json('ending_capital'), 0.00001);
+        $this->assertEqualsWithDelta(1.09675, $response->json('order_history.0.closest_to_stop_loss.price'), 0.000001);
+        $this->assertEqualsWithDelta(1.12, $response->json('order_history.0.closest_to_take_profit.price'), 0.000001);
+        $this->assertEqualsWithDelta(9900.00000081, $response->json('ending_capital'), 0.00001);
     }
 
     /**

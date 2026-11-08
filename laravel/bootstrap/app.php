@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Platform\Console\Commands\NikaidoStartCommand;
 use App\Platform\Console\Commands\NikaidoStopCommand;
+use App\Platform\Console\Commands\NikaidoWorkerSupervisorCommand;
 use App\Platform\Infrastructure\NikaidoLaravelApplication;
 use Illuminate\Foundation\Configuration\Middleware;
 
@@ -26,6 +27,7 @@ $app = NikaidoLaravelApplication::configure(basePath: $projectRoot)
     ->withCommands([
         NikaidoStartCommand::class,
         NikaidoStopCommand::class,
+        NikaidoWorkerSupervisorCommand::class,
     ])
     ->withMiddleware(function (Middleware $middleware): void {
         //

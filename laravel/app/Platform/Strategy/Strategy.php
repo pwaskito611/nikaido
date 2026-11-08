@@ -6,15 +6,16 @@ namespace App\Platform\Strategy;
 
 use Nikaido\Strategy\Models\StrategyDecision;
 use Nikaido\Strategy\Models\StrategyExecutionContext;
+use Nikaido\Strategy\Models\StrategyMarketEvent;
 
 class Strategy
 {
     /**
-     * @param  iterable<object>  $candles
+     * @param  iterable<StrategyMarketEvent>  $marketEvents
      * @return iterable<int, StrategyDecision>
      */
-    public function execute(iterable $candles, StrategyExecutionContext $context): iterable
+    public function execute(iterable $marketEvents, StrategyExecutionContext $context): iterable
     {
-        return \Nikaido\Strategy\main($candles, $context);
+        return \Nikaido\Strategy\main($marketEvents, $context);
     }
 }

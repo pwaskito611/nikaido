@@ -5,10 +5,14 @@ declare(strict_types=1);
 namespace Tests\Unit\Strategy;
 
 use App\Platform\Strategy\Strategy;
+use DateTimeImmutable;
 use Exact\Collection\Vec;
+use Nikaido\Strategy\Enums\IntrabarPhase;
 use Nikaido\Strategy\Enums\StrategySignal;
+use Nikaido\Strategy\Models\IntrabarPricePoint;
 use Nikaido\Strategy\Models\StrategyDecision;
 use Nikaido\Strategy\Models\StrategyExecutionContext;
+use Nikaido\Strategy\Models\StrategyMarketEvent;
 use Tests\TestCase;
 
 use function Nikaido\Strategy\main;
@@ -17,7 +21,7 @@ class MainStrategyTest extends TestCase
 {
     public function test_laravel_strategy_adapter_delegates_to_the_src_strategy_function(): void
     {
-        $candles = [$this->candle(100.0)];
+        $candles = $this->marketEvents([$this->candle(100.0)]);
         $context = new StrategyExecutionContext(10000.0, 'units', 1.0);
 
         $expected = iterator_to_array(main($candles, $context));
@@ -30,19 +34,52 @@ class MainStrategyTest extends TestCase
     {
         $candles = array_map(
             fn (float $close, int $index): object => $this->candle($close, $index === 200 ? [
-                'ask_open' => null,
                 'bid_low' => 129.0,
+                'low' => 129.0,
             ] : []),
-            [...array_map(static fn (int $index): float => 120 - $index * 0.1, range(0, 199)), 130.0],
-            array_keys([...range(0, 199), 200]),
+            [...array_map(static fn (int $index): float => 120 - $index * 0.1, range(0, 199)), 130.0, 130.0],
+            array_keys([...range(0, 199), 200, 201]),
         );
 
         $decisions = $this->decisions($candles);
+        $entryEvent = $this->eventIndex(201, IntrabarPhase::Open);
 
-        $this->assertSame(StrategySignal::Long, $decisions->at(200)->signal);
-        $this->assertSame(129.0, $decisions->at(200)->stopLoss);
-        $this->assertSame(132.0, $decisions->at(200)->takeProfit);
-        $this->assertSame(100.0, $decisions->at(200)->quantity);
+        foreach (array_slice(IntrabarPhase::cases(), 0, -1) as $phase) {
+            $this->assertSame(StrategySignal::None, $decisions->at($this->eventIndex(200, $phase))->signal);
+        }
+        $this->assertSame(StrategySignal::Long, $decisions->at($entryEvent)->signal);
+        $this->assertSame(129.0, $decisions->at($entryEvent)->stopLoss);
+        $this->assertSame(132.0, $decisions->at($entryEvent)->takeProfit);
+        $this->assertSame(100.0, $decisions->at($entryEvent)->quantity);
+        foreach (array_slice(IntrabarPhase::cases(), 1) as $phase) {
+            $this->assertSame(StrategySignal::None, $decisions->at($this->eventIndex(201, $phase))->signal);
+        }
+    }
+
+    public function test_a_repeated_close_timestamp_does_not_clear_the_pending_open_signal(): void
+    {
+        $closes = [...array_map(static fn (int $index): float => 120 - $index * 0.1, range(0, 199)), 130.0, 130.0];
+        $candles = array_map(
+            fn (float $close, int $index): object => $this->candle($close, $index === 200
+                ? ['bid_low' => 129.0, 'low' => 129.0]
+                : []),
+            $closes,
+            array_keys($closes),
+        );
+        $events = $this->marketEvents($candles);
+        $closeEventIndex = $this->eventIndex(200, IntrabarPhase::Close);
+        array_splice($events, $closeEventIndex + 1, 0, [$events[$closeEventIndex]]);
+
+        $decisions = iterator_to_array(main(
+            $events,
+            new StrategyExecutionContext(10000.0, 'units', 1.0),
+        ), false);
+
+        $this->assertSame(StrategySignal::None, $decisions[$closeEventIndex + 1]->signal);
+        $this->assertSame(
+            StrategySignal::Long,
+            $decisions[$this->eventIndex(201, IntrabarPhase::Open) + 1]->signal,
+        );
     }
 
     public function test_it_emits_short_after_bearish_ema_cross_below_sma_200_with_two_to_one_reward(): void
@@ -50,18 +87,19 @@ class MainStrategyTest extends TestCase
         $closes = [...array_map(static fn (int $index): float => 80 + $index * 0.1, range(0, 199)), 70.0];
         $candles = array_map(
             fn (float $close, int $index): object => $this->candle($close, $index === 200 ? [
-                'bid_open' => 69.0,
                 'ask_high' => 71.0,
+                'high' => 71.0,
             ] : []),
-            $closes,
-            array_keys($closes),
+            [...$closes, 70.0],
+            array_keys([...$closes, 201]),
         );
 
         $decisions = $this->decisions($candles);
+        $entryEvent = $this->eventIndex(201, IntrabarPhase::Open);
 
-        $this->assertSame(StrategySignal::Short, $decisions->at(200)->signal);
-        $this->assertSame(71.0, $decisions->at(200)->stopLoss);
-        $this->assertSame(65.0, $decisions->at(200)->takeProfit);
+        $this->assertSame(StrategySignal::Short, $decisions->at($entryEvent)->signal);
+        $this->assertSame(71.0, $decisions->at($entryEvent)->stopLoss);
+        $this->assertSame(68.0, $decisions->at($entryEvent)->takeProfit);
     }
 
     public function test_it_falls_back_to_low_when_bid_low_is_unavailable(): void
@@ -69,18 +107,18 @@ class MainStrategyTest extends TestCase
         $closes = [...array_map(static fn (int $index): float => 120 - $index * 0.1, range(0, 199)), 130.0];
         $candles = array_map(
             fn (float $close, int $index): object => $this->candle($close, $index === 200 ? [
-                'ask_open' => 131.0,
                 'bid_low' => null,
                 'low' => 128.0,
             ] : []),
-            $closes,
-            array_keys($closes),
+            [...$closes, 130.0],
+            array_keys([...$closes, 201]),
         );
 
         $decisions = $this->decisions($candles);
 
-        $this->assertSame(StrategySignal::Long, $decisions->at(200)->signal);
-        $this->assertSame(128.0, $decisions->at(200)->stopLoss);
+        $entryEvent = $this->eventIndex(201, IntrabarPhase::Open);
+        $this->assertSame(StrategySignal::Long, $decisions->at($entryEvent)->signal);
+        $this->assertSame(128.0, $decisions->at($entryEvent)->stopLoss);
     }
 
     public function test_it_falls_back_to_high_when_ask_high_is_unavailable(): void
@@ -88,18 +126,18 @@ class MainStrategyTest extends TestCase
         $closes = [...array_map(static fn (int $index): float => 80 + $index * 0.1, range(0, 199)), 70.0];
         $candles = array_map(
             fn (float $close, int $index): object => $this->candle($close, $index === 200 ? [
-                'bid_open' => 69.0,
                 'ask_high' => null,
                 'high' => 72.0,
             ] : []),
-            $closes,
-            array_keys($closes),
+            [...$closes, 70.0],
+            array_keys([...$closes, 201]),
         );
 
         $decisions = $this->decisions($candles);
 
-        $this->assertSame(StrategySignal::Short, $decisions->at(200)->signal);
-        $this->assertSame(72.0, $decisions->at(200)->stopLoss);
+        $entryEvent = $this->eventIndex(201, IntrabarPhase::Open);
+        $this->assertSame(StrategySignal::Short, $decisions->at($entryEvent)->signal);
+        $this->assertSame(72.0, $decisions->at($entryEvent)->stopLoss);
     }
 
     public function test_it_returns_no_signal_before_200_candles_are_available(): void
@@ -108,8 +146,8 @@ class MainStrategyTest extends TestCase
 
         $decisions = $this->decisions($candles);
 
-        $this->assertCount(199, $decisions);
-        $this->assertSame(StrategySignal::None, $decisions->at(198)->signal);
+        $this->assertCount(199 * count(IntrabarPhase::cases()), $decisions);
+        $this->assertSame(StrategySignal::None, $decisions->last()->signal);
     }
 
     public function test_it_rejects_a_bullish_cross_when_price_is_below_the_sma_200(): void
@@ -122,7 +160,7 @@ class MainStrategyTest extends TestCase
 
         $decisions = $this->decisions($candles);
 
-        $this->assertSame(StrategySignal::None, $decisions->at(200)->signal);
+        $this->assertSame(StrategySignal::None, $decisions->last()->signal);
     }
 
     public function test_it_sizes_entries_to_one_percent_of_the_current_capital(): void
@@ -130,25 +168,38 @@ class MainStrategyTest extends TestCase
         $closes = [
             ...array_map(static fn (int $index): float => 120 - $index * 0.1, range(0, 199)),
             130.0,
-            100.0,
+            90.0,
+            140.0,
             140.0,
         ];
-        $candles = array_map(
-            fn (float $close): object => $this->candle($close),
+        $candles = $this->marketEvents(array_map(
+            function (float $close, int $index): object {
+                $attributes = match ($index) {
+                    200 => ['bid_low' => 129.0, 'low' => 129.0],
+                    201 => ['open' => 130.0, 'high' => 131.0, 'ask_open' => 130.0, 'bid_open' => 130.0],
+                    202 => ['bid_low' => 139.0, 'low' => 139.0],
+                    default => [],
+                };
+
+                return $this->candle($close, $attributes);
+            },
             $closes,
-        );
+            array_keys($closes),
+        ));
         $context = new StrategyExecutionContext(10000.0, 'units', 1.0);
         $firstQuantity = null;
         $secondQuantity = null;
+        $firstEntryEvent = $this->eventIndex(201, IntrabarPhase::Open);
+        $secondEntryEvent = $this->eventIndex(203, IntrabarPhase::Open);
 
         foreach (main($candles, $context) as $index => $decision) {
-            if ($index === 200) {
+            if ($index === $firstEntryEvent) {
                 $this->assertSame(StrategySignal::Long, $decision->signal);
                 $firstQuantity = $decision->quantity;
                 $context->currentCapital = 20000.0;
             }
 
-            if ($index === 202) {
+            if ($index === $secondEntryEvent) {
                 $this->assertSame(StrategySignal::Long, $decision->signal);
                 $secondQuantity = $decision->quantity;
             }
@@ -160,20 +211,24 @@ class MainStrategyTest extends TestCase
 
     public function test_it_accounts_for_contract_multiplier_when_sizing_risk(): void
     {
-        $closes = [...array_map(static fn (int $index): float => 120 - $index * 0.1, range(0, 199)), 130.0];
-        $candles = array_map(
-            fn (float $close): object => $this->candle($close),
+        $closes = [...array_map(static fn (int $index): float => 120 - $index * 0.1, range(0, 199)), 130.0, 130.0];
+        $candles = $this->marketEvents(array_map(
+            fn (float $close, int $index): object => $this->candle($close, $index === 200
+                ? ['bid_low' => 129.0, 'low' => 129.0]
+                : []),
             $closes,
-        );
+            array_keys($closes),
+        ));
         $context = new StrategyExecutionContext(10000.0, 'contract', 50.0);
+        $entryEvent = $this->eventIndex(201, IntrabarPhase::Open);
 
         foreach (main($candles, $context) as $index => $decision) {
-            if ($index === 200) {
+            if ($index === $entryEvent) {
                 $this->assertSame(StrategySignal::Long, $decision->signal);
                 $this->assertSame(2.0, $decision->quantity);
                 $this->assertSame(
                     100.0,
-                    $decision->quantity * abs($candles[$index]->ask_open - $decision->stopLoss) * 50,
+                    $decision->quantity * abs($candles[$index]->current->ask - $decision->stopLoss) * 50,
                 );
             }
         }
@@ -181,24 +236,25 @@ class MainStrategyTest extends TestCase
 
     public function test_it_sizes_lots_from_the_risk_budget_and_price_distance(): void
     {
-        $closes = [...array_map(static fn (int $index): float => 120 - $index * 0.1, range(0, 199)), 130.0];
-        $candles = array_map(
+        $closes = [...array_map(static fn (int $index): float => 120 - $index * 0.1, range(0, 199)), 130.0, 130.0];
+        $candles = $this->marketEvents(array_map(
             fn (float $close, int $index): object => $this->candle($close, $index === 200 ? [
-                'ask_open' => 130.0,
                 'bid_low' => 129.0,
+                'low' => 129.0,
             ] : []),
             $closes,
             array_keys($closes),
-        );
+        ));
         $context = new StrategyExecutionContext(10000.0, 'lot', 100000.0);
+        $entryEvent = $this->eventIndex(201, IntrabarPhase::Open);
 
         foreach (main($candles, $context) as $index => $decision) {
-            if ($index === 200) {
+            if ($index === $entryEvent) {
                 $this->assertSame(StrategySignal::Long, $decision->signal);
                 $this->assertSame(0.001, $decision->quantity);
                 $this->assertSame(
                     100.0,
-                    $decision->quantity * abs($candles[$index]->ask_open - $decision->stopLoss) * 100000,
+                    $decision->quantity * abs($candles[$index]->current->ask - $decision->stopLoss) * 100000,
                 );
             }
         }
@@ -206,25 +262,26 @@ class MainStrategyTest extends TestCase
 
     public function test_it_skips_entries_when_current_capital_cannot_fund_a_positive_position(): void
     {
-        $closes = [...array_map(static fn (int $index): float => 120 - $index * 0.1, range(0, 199)), 130.0];
-        $candles = array_map(
-            fn (float $close): object => $this->candle($close),
+        $closes = [...array_map(static fn (int $index): float => 120 - $index * 0.1, range(0, 199)), 130.0, 130.0];
+        $candles = $this->marketEvents(array_map(
+            fn (float $close, int $index): object => $this->candle($close, $index === 200
+                ? ['bid_low' => 129.0, 'low' => 129.0]
+                : []),
             $closes,
-        );
+            array_keys($closes),
+        ));
         $context = new StrategyExecutionContext(10000.0, 'units', 1.0);
         $context->currentCapital = -1.0;
+        $entryEvent = $this->eventIndex(201, IntrabarPhase::Open);
 
         foreach (main($candles, $context) as $index => $decision) {
-            if ($index === 200) {
+            if ($index === $entryEvent) {
                 $this->assertSame(StrategySignal::None, $decision->signal);
                 $this->assertNull($decision->quantity);
             }
         }
     }
 
-    /**
-     * @param  array<string, float|null>  $quotes
-     */
     private function candle(float $close, array $quotes = []): object
     {
         return (object) [
@@ -252,10 +309,100 @@ class MainStrategyTest extends TestCase
     {
         return Vec::fromArray(iterator_to_array(
             main(
-                $candles,
+                $this->marketEvents($candles),
                 new StrategyExecutionContext($capital, 'units', 1.0),
             ),
             false,
         ));
+    }
+
+    /**
+     * @param  list<object>  $candles
+     * @return list<StrategyMarketEvent>
+     */
+    private function marketEvents(array $candles): array
+    {
+        $events = [];
+        $previousCandles = Vec::empty();
+        foreach ($candles as $index => $candle) {
+            $open = (float) $candle->open;
+            $high = (float) $candle->high;
+            $low = (float) $candle->low;
+            $close = (float) $candle->close;
+            $midpoint = ($low + $high) / 2;
+            $midLow = ($low + $midpoint) / 2;
+            $midHigh = ($midpoint + $high) / 2;
+            $prices = [
+                IntrabarPhase::Open->value => $open,
+                IntrabarPhase::Low->value => $low,
+                IntrabarPhase::MidLow->value => $midLow,
+                IntrabarPhase::Midpoint->value => $midpoint,
+                IntrabarPhase::MidHigh->value => $midHigh,
+                IntrabarPhase::High->value => $high,
+                IntrabarPhase::Close->value => $close,
+            ];
+
+            foreach (IntrabarPhase::cases() as $phase) {
+                $bid = $this->quoteAt($candle, 'bid', $phase);
+                $ask = $this->quoteAt($candle, 'ask', $phase);
+                $mid = $bid !== null && $ask !== null ? ($bid + $ask) / 2 : $prices[$phase->value];
+                $events[] = new StrategyMarketEvent(
+                    $previousCandles,
+                    new IntrabarPricePoint(
+                        new DateTimeImmutable('@'.($index + 1)),
+                        $phase,
+                        $mid,
+                        $bid,
+                        $ask,
+                        null,
+                        null,
+                        null,
+                    ),
+                );
+            }
+
+            $previousCandles = $previousCandles->append($candle);
+        }
+
+        return $events;
+    }
+
+    private function eventIndex(int $candleIndex, IntrabarPhase $phase): int
+    {
+        return $candleIndex * count(IntrabarPhase::cases())
+            + array_search($phase, IntrabarPhase::cases(), true);
+    }
+
+    private function quoteAt(object $candle, string $side, IntrabarPhase $phase): ?float
+    {
+        if (in_array($phase, [IntrabarPhase::MidLow, IntrabarPhase::Midpoint, IntrabarPhase::MidHigh], true)) {
+            $low = $candle->{$side.'_low'};
+            $high = $candle->{$side.'_high'};
+            if (! is_numeric($low) || ! is_numeric($high)) {
+                return null;
+            }
+            $midpoint = ((float) $low + (float) $high) / 2;
+
+            return match ($phase) {
+                IntrabarPhase::MidLow => ((float) $low + $midpoint) / 2,
+                IntrabarPhase::Midpoint => $midpoint,
+                IntrabarPhase::MidHigh => ($midpoint + (float) $high) / 2,
+                default => null,
+            };
+        }
+
+        $suffix = match ($phase) {
+            IntrabarPhase::Open => 'open',
+            IntrabarPhase::Low => 'low',
+            IntrabarPhase::High => 'high',
+            IntrabarPhase::Close => 'close',
+            default => null,
+        };
+        if ($suffix === null) {
+            return null;
+        }
+        $value = $candle->{$side.'_'.$suffix};
+
+        return is_numeric($value) ? (float) $value : null;
     }
 }

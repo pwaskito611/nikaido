@@ -14,7 +14,7 @@ class NikaidoStartCommand extends Command
                             {--host=127.0.0.1 : Host address for the development server}
                             {--port=8000 : Port for the development server}';
 
-    protected $description = 'Start the Nikaido development server and queue worker';
+    protected $description = 'Start the Nikaido development server and supervised queue worker';
 
     public function handle(NikaidoProcessManager $processes): int
     {
@@ -35,7 +35,7 @@ class NikaidoStartCommand extends Command
         }
 
         $this->info("Nikaido server running at {$processes->serverAddress($started['server'])} (PID {$started['server']}).");
-        $this->info("Nikaido queue worker running (PID {$started['worker']}).");
+        $this->info("Nikaido queue worker supervisor running (PID {$started['worker']}).");
         $this->comment('Logs: storage/logs/nikaido-server.log and storage/logs/nikaido-worker.log');
 
         return self::SUCCESS;

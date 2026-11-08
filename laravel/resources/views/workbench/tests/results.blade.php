@@ -50,6 +50,7 @@
     <div class="metric-grid">
         <div class="metric-card"><span class="eyebrow">CANDLES EVALUATED</span><strong>{{ count($backtest['results']) }}</strong><span class="metric-note">strategy decisions returned</span></div>
         <div class="metric-card"><span class="eyebrow">ORDERS OPENED</span><strong>{{ $openedOrderCount }}</strong><span class="metric-note">excludes entries rejected for insufficient shared risk capital</span></div>
+        <div class="metric-card"><span class="eyebrow">REJECTED ORDERS</span><strong>{{ count($rejectedOrders) }}</strong><span class="metric-note">{{ $engineRejectedOrderCount }} engine | {{ $sharedRejectedOrderCount }} shared capital</span></div>
         <div class="metric-card"><span class="eyebrow">CLOSED ORDERS</span><strong>{{ $closedOrderCount }}</strong><span class="metric-note">closed by SL, TP, or strategy</span></div>
         <div class="metric-card"><span class="eyebrow">PROFIT FACTOR</span><strong>{{ $closedTradeCount === 0 ? '—' : ($profitFactor === null ? '—' : (is_infinite($profitFactor) ? '∞' : number_format($profitFactor, 2))) }}</strong><span class="metric-note">profitable net P/L ÷ losing net P/L across closed trades</span></div>
         <div class="metric-card"><span class="eyebrow">AVERAGE DRAWDOWN</span><strong>{{ number_format($averageDrawdownPercent, 2) }}%</strong><span class="metric-note">mean realized-equity drawdown below all-time high</span></div>
@@ -295,6 +296,28 @@
             </div>
         @endif
     </section>
+    @if ($rejectedOrders !== [])
+        <section class="data-panel results-panel">
+            <div class="panel-top"><div><span class="eyebrow">ENTRY FILTERS</span><h2>Rejected orders</h2></div><span class="record-count">{{ count($rejectedOrders) }} REJECTED</span></div>
+            <div class="table-scroll">
+                <table>
+                    <thead><tr>@if (isset($rejectedOrders[0]['pair']))<th>PAIR</th>@endif<th>DATE</th><th>SIGNAL</th><th>REQUESTED SIZE</th><th>SOURCE</th><th>REASON</th></tr></thead>
+                    <tbody>
+                    @foreach ($rejectedOrders as $rejectedOrder)
+                        <tr>
+                            @if (isset($rejectedOrder['pair']))<td><span class="instrument-code">{{ $rejectedOrder['pair'] }}</span></td>@endif
+                            <td class="mono">{{ $rejectedOrder['date'] ?? '—' }}</td>
+                            <td><span class="signal-tag signal-{{ $rejectedOrder['signal'] }}">{{ strtoupper($rejectedOrder['signal']) }}</span>@if ($rejectedOrder['order_id'] !== null)<span class="table-meta">#{{ $rejectedOrder['order_id'] }}</span>@endif</td>
+                            <td class="mono">{{ $rejectedOrder['quantity'] === null ? '—' : number_format((float) $rejectedOrder['quantity'], 8).' '.(($rejectedOrder['quantity_unit'] === 'contract') ? 'contract(s)' : (($rejectedOrder['quantity_unit'] === 'lot') ? 'lot(s)' : 'unit(s)')) }}</td>
+                            <td>{{ $rejectedOrder['source'] === 'engine' ? 'Pair engine' : 'Shared portfolio' }}</td>
+                            <td><span class="reason-tag">{{ str_replace('_', ' ', $rejectedOrder['reason']) }}</span></td>
+                        </tr>
+                    @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    @endif
     <section class="data-panel results-panel">
         <div class="panel-top"><div><span class="eyebrow">ORDER LIFECYCLE</span><h2>Order history</h2></div><span class="record-count">{{ count($orders) }} ORDERS</span></div>
         <div class="table-scroll">
@@ -343,15 +366,16 @@
         </div>
     </section>
     <section class="data-panel results-panel">
-        <div class="panel-top"><div><span class="eyebrow">STRATEGY OUTPUT</span><h2>Candle decisions</h2></div><span class="record-count">{{ $decisions->total() }} DECISIONS</span></div>
+        <div class="panel-top"><div><span class="eyebrow">STRATEGY OUTPUT</span><h2>Intrabar decisions</h2></div><span class="record-count">{{ $decisions->total() }} DECISIONS</span></div>
         <div class="table-scroll">
             <table>
-                <thead><tr>@if (isset($decisions->items()[0]['pair']))<th>PAIR</th>@endif<th>DATE</th><th>CANDLE CLOSE</th><th>SIGNAL</th><th>QUANTITY</th><th>STOP LOSS</th><th>TAKE PROFIT</th></tr></thead>
+            <thead><tr>@if (isset($decisions->items()[0]['pair']))<th>PAIR</th>@endif<th>DATE</th><th>PHASE</th><th>PRICE</th><th>SIGNAL</th><th>QUANTITY</th><th>STOP LOSS</th><th>TAKE PROFIT</th></tr></thead>
                 <tbody>
                 @forelse ($decisions as $result)
                     <tr>
                         @if (isset($result['pair']))<td><span class="instrument-code">{{ $result['pair'] }}</span></td>@endif
                         <td class="mono">{{ $result['candle']['price_date'] }}</td>
+                        <td>{{ strtoupper($result['candle']['intrabar_phase'] ?? 'candle') }}</td>
                         <td class="mono">{{ $result['candle']['close'] ?? '—' }}</td>
                         <td><span class="signal-tag signal-{{ $result['signal'] }}">{{ strtoupper($result['signal']) }}</span></td>
                         <td class="mono">{{ ($result['quantity'] ?? null) === null ? '—' : number_format((float) $result['quantity'], 8).' '.(($result['quantity_unit'] ?? 'units') === 'contract' ? 'contract(s)' : ((($result['quantity_unit'] ?? 'units') === 'lot') ? 'lot(s)' : 'unit(s)')) }}</td>
@@ -359,7 +383,7 @@
                         <td class="mono">{{ $result['take_profit'] !== null ? number_format($result['take_profit'], 6) : '—' }}</td>
                     </tr>
                 @empty
-                    <tr><td colspan="{{ isset($decisions->items()[0]['pair']) ? 7 : 6 }}" class="empty-table">No candles are available within the selected active schedule.</td></tr>
+                    <tr><td colspan="{{ isset($decisions->items()[0]['pair']) ? 8 : 7 }}" class="empty-table">No prices are available within the selected active schedule.</td></tr>
                 @endforelse
                 </tbody>
             </table>

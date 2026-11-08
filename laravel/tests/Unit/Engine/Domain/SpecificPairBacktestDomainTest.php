@@ -15,6 +15,7 @@ use App\Feature\Backtest\Config\TradeCostConfig;
 use App\Feature\Backtest\Config\UnfilledOrderPolicy;
 use App\Feature\Backtest\Data\BacktestOrderHistoryEntry;
 use App\Feature\Backtest\Data\SpecificPairBacktestResult;
+use App\Feature\Backtest\Process\BuildIntrabarSimulationEventsProcess;
 use App\Feature\Backtest\Process\SpecificPairBacktestProcess;
 use App\Feature\Backtest\Process\TradeCostCalculator;
 use App\Feature\CashFlows\Action\LoadMarketPairCashFlowsForBacktestAction;
@@ -32,6 +33,7 @@ use Exact\Collection\Vec;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Mockery;
+use Nikaido\Strategy\Enums\IntrabarPhase;
 use Nikaido\Strategy\Enums\StrategySignal;
 use Nikaido\Strategy\Models\CashFlowDataCollection;
 use Nikaido\Strategy\Models\CashFlowEventData;
@@ -49,6 +51,165 @@ class SpecificPairBacktestDomainTest extends TestCase
         Mockery::close();
 
         parent::tearDown();
+    }
+
+    public function test_intrabar_events_follow_bullish_path_and_split_volume_without_leaking_current_candle(): void
+    {
+        $candle = $this->candle('2026-10-10 10:00:00', [
+            'open' => 100,
+            'low' => 90,
+            'high' => 110,
+            'close' => 105,
+            'volume' => 100,
+            'volume_type' => 'traded',
+            'bid_open' => 99.5,
+            'bid_low' => 89.5,
+            'bid_high' => 109.5,
+            'bid_close' => 104.5,
+            'ask_open' => 100.5,
+            'ask_low' => 90.5,
+            'ask_high' => 110.5,
+            'ask_close' => 105.5,
+        ]);
+
+        $events = iterator_to_array(
+            (new BuildIntrabarSimulationEventsProcess)->execute(Vec::fromArray([$candle])),
+            false,
+        );
+
+        $this->assertSame(
+            [IntrabarPhase::Open, IntrabarPhase::Low, IntrabarPhase::MidLow, IntrabarPhase::Midpoint, IntrabarPhase::MidHigh, IntrabarPhase::High, IntrabarPhase::Close],
+            array_map(static fn ($event): IntrabarPhase => $event->strategyEvent->current->phase, $events),
+        );
+        $this->assertSame([100.0, 90.0, 95.0, 100.0, 105.0, 110.0, 105.0], array_map(
+            static fn ($event): float => $event->strategyEvent->current->mid,
+            $events,
+        ));
+        $this->assertEqualsWithDelta(1.0, $events[3]->strategyEvent->current->ask - $events[3]->strategyEvent->current->bid, 0.000001);
+        $this->assertEqualsWithDelta(100.0, array_sum(array_map(
+            static fn ($event): float => $event->strategyEvent->current->volume ?? 0.0,
+            $events,
+        )), 0.000001);
+        $this->assertTrue($events[0]->strategyEvent->previousCandles->isEmpty());
+        $this->assertTrue($events[6]->strategyEvent->previousCandles->isEmpty());
+    }
+
+    public function test_intrabar_bearish_path_reverses_extremes_and_exposes_only_completed_history(): void
+    {
+        $previousCandle = $this->candle('2026-10-10 09:00:00', ['close' => 100]);
+        $bearishCandle = $this->candle('2026-10-10 10:00:00', [
+            'open' => 105,
+            'high' => 110,
+            'low' => 90,
+            'close' => 95,
+        ]);
+
+        $events = iterator_to_array(
+            (new BuildIntrabarSimulationEventsProcess)->execute(Vec::fromArray([$previousCandle, $bearishCandle])),
+            false,
+        );
+
+        $this->assertSame(
+            [IntrabarPhase::Open, IntrabarPhase::High, IntrabarPhase::MidHigh, IntrabarPhase::Midpoint, IntrabarPhase::MidLow, IntrabarPhase::Low, IntrabarPhase::Close],
+            array_map(static fn ($event): IntrabarPhase => $event->strategyEvent->current->phase, array_slice($events, 7)),
+        );
+        $this->assertSame(1, $events[7]->strategyEvent->previousCandles->count());
+        $this->assertSame('100.000000', $events[7]->strategyEvent->previousCandles->first()->close);
+        $this->assertSame(1, $events[13]->strategyEvent->previousCandles->count());
+    }
+
+    public function test_intrabar_strategy_generator_stays_in_lockstep_with_simulation_events(): void
+    {
+        $pair = new MarketPair(['quantity_unit' => 'units']);
+        $pair->setRelation('prices', new EloquentCollection([
+            $this->candle('2026-10-09 09:00:00', [
+                'open' => 100,
+                'low' => 99.5,
+                'high' => 101,
+                'close' => 100.5,
+                'bid_open' => 99.9,
+                'bid_low' => 99.4,
+                'bid_high' => 100.9,
+                'bid_close' => 100.4,
+                'ask_open' => 100.1,
+                'ask_low' => 99.6,
+                'ask_high' => 101.1,
+                'ask_close' => 100.6,
+            ]),
+        ]));
+        $repository = Mockery::mock(MarketPairRepository::class);
+        $repository->shouldReceive('findWithPricesBetween')->once()->andReturn($this->marketData($pair));
+        $strategy = Mockery::mock(Strategy::class);
+        $strategy->shouldReceive('execute')->once()->andReturnUsing(
+            static function (iterable $events, StrategyExecutionContext $context): \Generator {
+                foreach ($events as $event) {
+                    yield $event->current->phase === IntrabarPhase::Open
+                        ? new StrategyDecision(StrategySignal::Long, 98, 103, 1)
+                        : new StrategyDecision(StrategySignal::None, null, null);
+                }
+            },
+        );
+
+        $result = (new RunSpecificPairBacktestAction(
+            $repository,
+            new SpecificPairBacktestProcess($strategy),
+            app(LoadFundamentalDataForBacktestAction::class),
+            app(LoadMarketPairCashFlowsForBacktestAction::class),
+        ))->execute(new SpecificPairTestConfig(
+            'EUR',
+            'USD',
+            new DateTimeImmutable('2026-10-09 00:00:00'),
+            new DateTimeImmutable('2026-10-09 23:59:59'),
+            false,
+            false,
+        ));
+
+        $this->assertSame(7, $result->decisions->count());
+        $this->assertSame(1, $result->orders->count());
+        $this->assertSame(StrategySignal::Long, $result->decisions->at(0)->signal);
+        $this->assertSame('open', $result->decisions->at(0)->candle->intrabar_phase);
+        $this->assertSame('close', $result->decisions->at(6)->candle->intrabar_phase);
+        $this->assertSame(1.0, $result->orders->first()->remainingPositionSize);
+    }
+
+    public function test_unbounded_strategy_decision_generator_is_stopped_at_finite_event_count(): void
+    {
+        $pair = new MarketPair(['quantity_unit' => 'units']);
+        $pair->setRelation('prices', new EloquentCollection([
+            $this->candle('2026-10-09 09:00:00', [
+                'open' => 100,
+                'low' => 99,
+                'high' => 101,
+                'close' => 100,
+            ]),
+        ]));
+        $repository = Mockery::mock(MarketPairRepository::class);
+        $repository->shouldReceive('findWithPricesBetween')->once()->andReturn($this->marketData($pair));
+        $strategy = Mockery::mock(Strategy::class);
+        $strategy->shouldReceive('execute')->once()->andReturnUsing(
+            static function (iterable $events, StrategyExecutionContext $context): \Generator {
+                return (static function (): \Generator {
+                    while (true) {
+                        yield new StrategyDecision(StrategySignal::None, null, null);
+                    }
+                })();
+            },
+        );
+
+        $this->expectException(\UnexpectedValueException::class);
+        (new RunSpecificPairBacktestAction(
+            $repository,
+            new SpecificPairBacktestProcess($strategy),
+            app(LoadFundamentalDataForBacktestAction::class),
+            app(LoadMarketPairCashFlowsForBacktestAction::class),
+        ))->execute(new SpecificPairTestConfig(
+            'EUR',
+            'USD',
+            new DateTimeImmutable('2026-10-09 00:00:00'),
+            new DateTimeImmutable('2026-10-09 23:59:59'),
+            false,
+            false,
+        ));
     }
 
     public function test_confirmed_cash_flows_are_point_in_time_available_and_credit_an_open_long_position(): void
@@ -489,17 +650,26 @@ class SpecificPairBacktestDomainTest extends TestCase
         $repository->shouldReceive('findWithPricesBetween')->once()->andReturn($this->marketData($pair));
         $strategy = Mockery::mock(Strategy::class);
         $strategy->shouldReceive('execute')->once()->andReturnUsing(
-            function (iterable $candles, StrategyExecutionContext $context): \Generator {
-                return (static function () use ($context): \Generator {
-                    yield new StrategyDecision(StrategySignal::Long, 0.9, 1.2, 1000.0);
+            function (iterable $marketEvents, StrategyExecutionContext $context): \Generator {
+                foreach ($marketEvents as $event) {
+                    if ($event->current->phase === IntrabarPhase::Open && $event->previousCandles->isEmpty()) {
+                        yield new StrategyDecision(StrategySignal::Long, 0.9, 1.2, 1000.0);
+
+                        continue;
+                    }
+                    if ($event->current->phase === IntrabarPhase::Open && $event->previousCandles->count() === 2) {
+                        yield new StrategyDecision(
+                            StrategySignal::Long,
+                            1.05,
+                            1.4,
+                            $context->currentCapital * 0.01 / 0.1,
+                        );
+
+                        continue;
+                    }
+
                     yield new StrategyDecision(StrategySignal::None, null, null);
-                    yield new StrategyDecision(
-                        StrategySignal::Long,
-                        1.05,
-                        1.4,
-                        $context->currentCapital * 0.01 / 0.1,
-                    );
-                })();
+                }
             },
         );
 
@@ -577,8 +747,25 @@ class SpecificPairBacktestDomainTest extends TestCase
     {
         $pair = new MarketPair(['quantity_unit' => 'contract', 'contract_size' => '50.00000000']);
         $pair->setRelation('prices', new EloquentCollection([
-            $this->candle('2026-10-09 09:00:00', ['ask_open' => 5000]),
+            $this->candle('2026-10-09 09:00:00', [
+                'open' => 5000,
+                'high' => 5000,
+                'low' => 5000,
+                'close' => 5000,
+                'ask_open' => 5000,
+                'ask_high' => 5000,
+                'ask_low' => 5000,
+                'ask_close' => 5000,
+                'bid_open' => 5000,
+                'bid_high' => 5000,
+                'bid_low' => 5000,
+                'bid_close' => 5000,
+            ]),
             $this->candle('2026-10-09 10:00:00', [
+                'open' => 5010,
+                'high' => 5015,
+                'low' => 5005,
+                'close' => 5010,
                 'bid_open' => 5010,
                 'bid_close' => 5010,
                 'bid_low' => 5005,
@@ -604,7 +791,7 @@ class SpecificPairBacktestDomainTest extends TestCase
         $order = $results->orders->at(0);
 
         $this->assertSame(100.0, $order->requestedPositionSize);
-        $this->assertSame(100.0, $order->positionSize);
+        $this->assertEqualsWithDelta(100.0, $order->positionSize, 0.000001);
         $this->assertSame('contract', $order->quantityUnit);
         $this->assertSame(50.0, $order->quantityMultiplier);
         $this->assertSame(1.0, $order->pnlMultiplier);
@@ -617,13 +804,28 @@ class SpecificPairBacktestDomainTest extends TestCase
     {
         $pair = new MarketPair(['quantity_unit' => 'contract', 'contract_size' => '1.00000000']);
         $pair->setRelation('prices', new EloquentCollection([
-            $this->candle('2026-10-09 09:00:00', ['ask_open' => 100]),
+            $this->candle('2026-10-09 09:00:00', [
+                'open' => 100,
+                'high' => 100,
+                'low' => 100,
+                'close' => 100,
+                'ask_open' => 100,
+                'ask_high' => 100,
+                'ask_low' => 100,
+                'ask_close' => 100,
+                'bid_open' => 100,
+                'bid_high' => 100,
+                'bid_low' => 100,
+                'bid_close' => 100,
+            ]),
             $this->candle('2026-10-09 10:00:00', [
                 'open' => 101,
                 'high' => 101,
                 'low' => 101,
                 'close' => 101,
                 'bid_open' => 101,
+                'bid_high' => 101,
+                'bid_low' => 101,
                 'bid_close' => 101,
             ]),
         ]));
@@ -758,11 +960,13 @@ class SpecificPairBacktestDomainTest extends TestCase
 
         $results = (new RunSpecificPairBacktestAction($repository, new SpecificPairBacktestProcess($strategy), app(LoadFundamentalDataForBacktestAction::class), app(LoadMarketPairCashFlowsForBacktestAction::class)))->execute($config);
 
-        $this->assertSame(2, $results->decisions->count());
+        $this->assertSame(14, $results->decisions->count());
         $this->assertSame('2026-10-09 09:00:00', $results->decisions->at(0)->candle->price_date->format('Y-m-d H:i:s'));
         $this->assertFalse($results->decisions->at(0)->entered);
+        $this->assertSame('open', $results->decisions->at(0)->candle->intrabar_phase);
         $this->assertTrue($results->orders->isEmpty());
-        $this->assertSame('2026-10-12 10:00:00', $results->decisions->at(1)->candle->price_date->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-10-12 10:00:00', $results->decisions->at(7)->candle->price_date->format('Y-m-d H:i:s'));
+        $this->assertSame('open', $results->decisions->at(7)->candle->intrabar_phase);
     }
 
     public function test_false_active_hours_allow_full_day_except_configured_days(): void
@@ -794,7 +998,7 @@ class SpecificPairBacktestDomainTest extends TestCase
 
         $results = (new RunSpecificPairBacktestAction($repository, new SpecificPairBacktestProcess($strategy), app(LoadFundamentalDataForBacktestAction::class), app(LoadMarketPairCashFlowsForBacktestAction::class)))->execute($config);
 
-        $this->assertSame(1, $results->decisions->count());
+        $this->assertSame(7, $results->decisions->count());
         $this->assertSame('2026-10-09 02:00:00', $results->decisions->at(0)->candle->price_date->format('Y-m-d H:i:s'));
     }
 
@@ -840,17 +1044,17 @@ class SpecificPairBacktestDomainTest extends TestCase
         $results = (new RunSpecificPairBacktestAction($repository, new SpecificPairBacktestProcess($strategy), app(LoadFundamentalDataForBacktestAction::class), app(LoadMarketPairCashFlowsForBacktestAction::class)))->execute($config);
         $order = $results->orders->at(0);
 
-        $this->assertSame(1, $results->decisions->count());
+        $this->assertSame(7, $results->decisions->count());
         $this->assertSame('2026-10-09 09:00:00', $order->openDate);
         $this->assertSame('2026-10-09 18:00:00', $order->closeDate);
         $this->assertSame('stop_loss', $order->closeReason);
         $this->assertSame(1.101, $order->entryPrice);
         $this->assertSame(1.09, $order->closePrice);
         $this->assertSame([
-            'price' => 1.0905,
+            'price' => 1.089,
             'date' => '2026-10-09 18:00:00',
-            'source' => 'bid_close',
-            'distance' => 0.0005,
+            'source' => 'bid_low',
+            'distance' => 0.001,
         ], $order->closestToStopLoss->getOrElseThrow(new \LogicException)->toArray());
     }
 
@@ -893,7 +1097,7 @@ class SpecificPairBacktestDomainTest extends TestCase
         $this->assertSame('open', $order->entryPriceSource);
         $this->assertSame(1.09, $order->closePrice);
         $this->assertSame(
-            'low',
+            'mid_low',
             $order->closestToStopLoss->getOrElseThrow(new \LogicException)->source->value,
         );
     }
@@ -935,7 +1139,7 @@ class SpecificPairBacktestDomainTest extends TestCase
         $this->assertSame('stop_loss', $order->closeReason);
         $this->assertSame(1.11, $order->closePrice);
         $this->assertSame(
-            'high',
+            'mid_high',
             $order->closestToStopLoss->getOrElseThrow(new \LogicException)->source->value,
         );
     }
@@ -986,10 +1190,10 @@ class SpecificPairBacktestDomainTest extends TestCase
         $this->assertSame('take_profit', $firstOrder->closeReason);
         $this->assertSame('2026-10-09 10:00:00', $firstOrder->closeDate);
         $this->assertSame([
-            'price' => 1.0805,
+            'price' => 1.079,
             'date' => '2026-10-09 10:00:00',
-            'source' => 'ask_close',
-            'distance' => 0.0005,
+            'source' => 'ask_low',
+            'distance' => 0.001,
         ], $firstOrder->closestToTakeProfit->getOrElseThrow(new \LogicException)->toArray());
         $this->assertEqualsWithDelta(100.0, $firstOrder->riskAmount, 0.000001);
         $this->assertEqualsWithDelta(100 / 0.011, $firstOrder->positionSize, 0.000001);
@@ -1108,12 +1312,13 @@ class SpecificPairBacktestDomainTest extends TestCase
             ),
         )->orders->first();
 
-        $this->assertSame([50.0, 50.0], $order->entryFills->map(
+        $this->assertSame([7.142857145, 7.142857145, 7.142857145, 7.142857145, 7.142857145, 7.142857145, 7.142857145, 28.57142857, 21.428571415000032], $order->entryFills->map(
             static fn ($fill): float => $fill->quantity,
         )->toArray());
         $this->assertEqualsWithDelta(1.100070710678, $order->entryFills->at(0)->price, 0.000000001);
-        $this->assertEqualsWithDelta(1.100035355339, $order->entryFills->at(1)->price, 0.000000001);
-        $this->assertSame(100.0, $order->positionSize);
+        $this->assertEqualsWithDelta(1.100070710678, $order->entryFills->at(7)->price, 0.000000001);
+        $this->assertEqualsWithDelta(1.100061237244, $order->entryFills->at(8)->price, 0.000000001);
+        $this->assertEqualsWithDelta(100.0, $order->positionSize, 0.000001);
         $this->assertSame(0.0, $order->remainingEntryQuantity);
     }
 
@@ -1145,12 +1350,14 @@ class SpecificPairBacktestDomainTest extends TestCase
             ),
         )->orders->first();
 
-        $this->assertSame([50.0, 50.0], $order->exitFills->map(
+        $exitFillQuantities = $order->exitFills->map(
             static fn ($fill): float => $fill->quantity,
-        )->toArray());
+        )->toArray();
+        $this->assertCount(8, $exitFillQuantities);
+        $this->assertEqualsWithDelta(57.14285716, array_sum($exitFillQuantities), 0.000001);
         $this->assertEqualsWithDelta(1.099929289322, $order->exitFills->at(0)->price, 0.000000001);
-        $this->assertEqualsWithDelta(1.099964644661, $order->exitFills->at(1)->price, 0.000000001);
-        $this->assertSame(100.0, $order->closedPositionSize);
+        $this->assertEqualsWithDelta(1.099929289322, $order->exitFills->at(7)->price, 0.000000001);
+        $this->assertEqualsWithDelta(57.14285716, $order->closedPositionSize, 0.000001);
         $this->assertSame(0.0, $order->remainingPositionSize);
     }
 
@@ -1238,13 +1445,17 @@ class SpecificPairBacktestDomainTest extends TestCase
         );
         $order = $result->orders->first();
 
-        $this->assertSame(40.0, $order->positionSize);
-        $this->assertSame(40.0, $order->closedPositionSize);
-        $this->assertSame(1.0, $order->jsonSerialize()['entry_fill_ratio']);
-        $this->assertSame(1.0, $order->jsonSerialize()['exit_fill_ratio']);
-        $this->assertSame('filled', $order->entryFills->first()->toArray()['status']);
+        $this->assertEqualsWithDelta(40.0, $order->positionSize, 0.000001);
+        $this->assertEqualsWithDelta(40.0, $order->closedPositionSize, 0.000001);
+        $this->assertEqualsWithDelta(1.0, $order->jsonSerialize()['entry_fill_ratio'], 0.000001);
+        $this->assertEqualsWithDelta(1.0, $order->jsonSerialize()['exit_fill_ratio'], 0.000001);
+        $this->assertSame(6, $order->entryFills->count());
+        $this->assertSame('partially_filled', $order->entryFills->first()->toArray()['status']);
+        $this->assertSame('filled', $order->entryFills->last()->toArray()['status']);
         $this->assertSame(40.0, $order->entryFills->first()->toArray()['requested_quantity']);
-        $this->assertSame('filled', $order->exitFills->first()->toArray()['status']);
+        $this->assertSame(6, $order->exitFills->count());
+        $this->assertSame('partially_filled', $order->exitFills->first()->toArray()['status']);
+        $this->assertSame('filled', $order->exitFills->last()->toArray()['status']);
     }
 
     public function test_volume_capacity_carries_remaining_entry_quantity_across_candles(): void
@@ -1268,11 +1479,14 @@ class SpecificPairBacktestDomainTest extends TestCase
         );
         $order = $result->orders->first();
 
-        $this->assertSame([30.0, 20.0, 10.0], $order->entryFills->map(
+        $entryFillQuantities = $order->entryFills->map(
             static fn ($fill): float => $fill->quantity,
-        )->toArray());
-        $this->assertSame(60.0, $order->positionSize);
-        $this->assertSame(40.0, $order->remainingEntryQuantity);
+        )->toArray();
+        $this->assertCount(3 * count(IntrabarPhase::cases()), $entryFillQuantities);
+        $this->assertEqualsWithDelta(60.0, array_sum($entryFillQuantities), 0.000001);
+        $this->assertEqualsWithDelta(60.0 / (2 * count(IntrabarPhase::cases())), max($entryFillQuantities), 0.000001);
+        $this->assertEqualsWithDelta(60.0, $order->positionSize, 0.000001);
+        $this->assertEqualsWithDelta(40.0, $order->remainingEntryQuantity, 0.000001);
         $this->assertSame('partially_filled', $order->entryStatus());
         $this->assertLessThanOrEqual($order->requestedPositionSize, $order->positionSize);
     }
@@ -1292,8 +1506,8 @@ class SpecificPairBacktestDomainTest extends TestCase
         )->orders->first();
 
         $this->assertSame(2000.0, $order->requestedPositionSize);
-        $this->assertSame(500.0, $order->positionSize);
-        $this->assertSame(1500.0, $order->remainingEntryQuantity);
+        $this->assertEqualsWithDelta(500.0, $order->positionSize, 0.000001);
+        $this->assertEqualsWithDelta(1500.0, $order->remainingEntryQuantity, 0.000001);
     }
 
     public function test_zero_and_missing_volume_leave_entry_quantity_pending(): void
@@ -1341,14 +1555,19 @@ class SpecificPairBacktestDomainTest extends TestCase
             ),
         )->orders->first();
 
-        $this->assertSame([25.0, 30.0], $order->entryFills->map(
+        $entryFillQuantities = $order->entryFills->map(
             static fn ($fill): float => $fill->quantity,
-        )->toArray());
-        $this->assertSame([20.0, 35.0], $order->exitFills->map(
+        )->toArray();
+        $exitFillQuantities = $order->exitFills->map(
             static fn ($fill): float => $fill->quantity,
-        )->toArray());
-        $this->assertSame(55.0, $order->positionSize);
-        $this->assertSame(55.0, $order->closedPositionSize);
+        )->toArray();
+        $expectedFilledQuantity = 25.0 + 30.0 / count(IntrabarPhase::cases());
+        $this->assertEqualsWithDelta($expectedFilledQuantity, array_sum($entryFillQuantities), 0.000001);
+        $this->assertEqualsWithDelta(array_sum($entryFillQuantities), array_sum($exitFillQuantities), 0.000001);
+        $this->assertLessThanOrEqual(30.0 / count(IntrabarPhase::cases()), max($entryFillQuantities));
+        $this->assertLessThanOrEqual(30.0 / count(IntrabarPhase::cases()), max($exitFillQuantities));
+        $this->assertEqualsWithDelta($expectedFilledQuantity, $order->positionSize, 0.000001);
+        $this->assertEqualsWithDelta($expectedFilledQuantity, $order->closedPositionSize, 0.000001);
         $this->assertSame(0.0, $order->remainingPositionSize);
         $this->assertSame('filled', $order->exitStatus());
         $this->assertLessThanOrEqual($order->positionSize, $order->closedPositionSize);
@@ -1376,7 +1595,7 @@ class SpecificPairBacktestDomainTest extends TestCase
         )->orders->first();
 
         $this->assertSame(0.0, $zeroParticipation->positionSize);
-        $this->assertSame(100.0, $fullParticipation->positionSize);
+        $this->assertEqualsWithDelta(100.0, $fullParticipation->positionSize, 0.000001);
         $this->assertLessThanOrEqual(100.0, $fullParticipation->positionSize);
 
         $this->expectException(\UnexpectedValueException::class);
@@ -1547,7 +1766,7 @@ class SpecificPairBacktestDomainTest extends TestCase
         );
 
         $order = $result->orders->at(0);
-        $this->assertSame('2026-10-09 10:00:00', $order->openDate);
+        $this->assertSame('2026-10-09 09:00:00', $order->openDate);
         $this->assertSame(99.0, $order->entryPrice);
         $this->assertSame('ask_low', $order->entryPriceSource);
         $this->assertSame(99.0, $order->requestedEntryPrice);
@@ -1571,7 +1790,7 @@ class SpecificPairBacktestDomainTest extends TestCase
         $order = $result->orders->at(0);
         $this->assertSame(StrategySignal::Short->value, $order->signal);
         $this->assertSame(101.0, $order->entryPrice);
-        $this->assertSame('bid_high', $order->entryPriceSource);
+        $this->assertSame('bid_midpoint', $order->entryPriceSource);
         $this->assertSame('filled', $result->decisions->at(0)->entryOrderStatus);
     }
 
@@ -1579,7 +1798,7 @@ class SpecificPairBacktestDomainTest extends TestCase
     {
         $result = $this->runBacktest(
             [
-                $this->candle('2026-10-09 09:00:00', ['open' => 100, 'ask_low' => 98]),
+                $this->candle('2026-10-09 09:00:00', ['open' => 100, 'ask_low' => 99.5]),
                 $this->candle('2026-10-09 10:00:00', ['open' => 100, 'ask_low' => 99.5]),
             ],
             [

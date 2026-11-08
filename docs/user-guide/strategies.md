@@ -18,26 +18,34 @@ are code constants, not per-run settings:
 - Requested risk: 1% of the context's current capital
 
 The run loads up to 200 candles before the selected start date as indicator
-warm-up. The backtest only records decisions in the requested window, but the
-strategy receives the warm-up candles as preceding history.
+warm-up. Each loaded candle becomes seven ordered intrabar events. The backtest
+only records events in the requested window, while each Strategy event carries
+the completed candles before its current candle as history.
 
 ## Execution flow and decision contract
 
-The process supplies an ordered iterable of
-[`MarketPrice`](../../laravel/app/Feature/MarketPrice/Model/MarketPrice.php) candles
-and a [`StrategyExecutionContext`](../../src/Strategy/Models/StrategyExecutionContext.php).
-The strategy returns one
-[`StrategyDecision`](../../src/Strategy/Models/StrategyDecision.php)
-for each candle, in the same order. The process checks this one-for-one
-invariant and raises an error if the strategy stops early. The current
-implementation materializes close values before producing decisions, so
-strategy evaluation is not an incremental streaming callback.
+The process supplies `main()` an ordered iterable of
+[`StrategyMarketEvent`](../../src/Strategy/Models/StrategyMarketEvent.php)
+objects and a
+[`StrategyExecutionContext`](../../src/Strategy/Models/StrategyExecutionContext.php).
+Each event has `previousCandles` (`Vec<MarketPrice>`) and a current
+[`IntrabarPricePoint`](../../src/Strategy/Models/IntrabarPricePoint.php) with
+timestamp, phase, mid, optional bid/ask, simulated segment volume, cumulative
+volume, and volume type. A bullish path is `Open → Low → MidLow → Midpoint →
+MidHigh → High → Close`; a bearish candle reverses the extremes: `Open → High
+→ MidHigh → Midpoint → MidLow → Low → Close`.
+Strategy sees no future points and returns one
+[`StrategyDecision`](../../src/Strategy/Models/StrategyDecision.php) for every
+event. The process bounds the stream to exactly seven decisions per candle and
+throws if the strategy returns too few or too many.
 
 [`src/main.php`](../../src/main.php) contains an illustrative moving-average
 strategy, not a required strategy for the application. Replace its logic and
-adjust the `src/` structure to fit your strategy while preserving the existing
-`main(iterable $candles, StrategyExecutionContext $context)` entry point and
-one-decision-per-primary-candle contract.
+adjust the `src/` structure to fit your strategy while preserving the entry
+point `main(iterable $marketEvents, StrategyExecutionContext $context)` and
+one-decision-per-intrabar-event contract. Volume is divided equally across the
+seven simulated points; its sum remains the source candle's volume. This is an
+assumption, not observed tick-by-tick volume.
 
 The signal is a `StrategySignal` enum: `Long`, `Short`, `None`, or `Close`.
 An entry (`Long` or `Short`) must supply a positive quantity and both a stop
@@ -52,7 +60,7 @@ passes that same object to the strategy for the run. Its fields are:
 
 | Context value | Meaning |
 |---|---|
-| `currentCapital` | Starts at the run's initial capital. The engine updates it as each primary candle is simulated, so later decisions can size against the current simulated capital. |
+| `currentCapital` | Starts at the run's initial capital. The engine updates it after each intrabar event, so later decisions can size against the current simulated capital. |
 | `quantityUnit` | The primary pair's unit: `units`, `contract`, or `lot`. |
 | `quantityMultiplier` | `1` for `units`; otherwise the primary pair's configured contract size. |
 | `pnlPerPriceUnit` | USD P/L for a one-price-unit move and one strategy quantity, derived from `tick_value / tick_size`. |
@@ -75,7 +83,7 @@ timeframe can include the primary pair ID as a related series. For example:
 
 ```php
 $gbpUsd = $context->relatedMarketPairs[$relatedPairId] ?? null;
-$alignedGbpUsdCandle = $gbpUsd?->candleAt($primaryCandle->price_date);
+$alignedGbpUsdCandle = $gbpUsd?->candleAt($event->current->timestamp);
 ```
 
 For an example configuration, a backtest can use EUR/GBP at 1h as its primary
@@ -86,8 +94,8 @@ as related series. The corresponding 1d candles can be retrieved separately:
 $eurGbpDaily = $context->relatedMarketPairs[$eurGbpPairId] ?? null;
 $gbpUsdDaily = $context->relatedMarketPairs[$gbpUsdPairId] ?? null;
 
-$eurGbpDailyCandle = $eurGbpDaily?->candleAt($primaryCandle->price_date);
-$gbpUsdDailyCandle = $gbpUsdDaily?->candleAt($primaryCandle->price_date);
+$eurGbpDailyCandle = $eurGbpDaily?->candleAt($event->current->timestamp);
+$gbpUsdDailyCandle = $gbpUsdDaily?->candleAt($event->current->timestamp);
 ```
 
 `candleAt()` returns `null` when that pair has no observation at the requested
@@ -97,16 +105,17 @@ up to 200 preceding warm-up candles, and retains each candle's own timestamp.
 A null related timeframe uses the primary backtest timeframe.
 
 Related pairs are directional data dependencies only; their candles do not
-produce additional strategy decisions or orders. The primary pair's candle
-iterable still determines the number and order of decisions. The engine applies the pair's quantity step and minimum, and rejects entries
+produce additional strategy decisions or orders. The primary pair's seven
+intrabar events per candle determine the number and order of decisions. The engine applies the pair's quantity step and minimum, and rejects entries
 whose initial margin exceeds available USD capital. It does not impose a
 maintenance-margin, forced-liquidation, or independent maximum-position rule.
 Market-type runs process each pair independently, then optionally synchronize
 risk and initial-margin allocation across pair results.
 
 The context makes related data available; it does not automatically combine,
-align, or apply that data to strategy decisions. The example `main()` currently
-uses only primary-pair candles for its moving-average decisions. To use related
+align, or apply that data to strategy decisions. The example `main()` updates
+its moving averages only at `Close`, then holds a qualifying signal for the
+next candle's `Open`. It returns `None` at the intermediate phases. To use related
 series, add explicit logic to your strategy and handle `null` lookups when
 observations do not share an exact timestamp. Each pair can be configured with
 one related timeframe; related data is never forward-filled or resampled.
@@ -125,11 +134,11 @@ decision, use the primary candle's timestamp as the knowledge boundary:
 
 ```php
 $economy = $context->fundamentals()->get($fundamentalId);
-$latestCpi = $economy?->latestAvailable('CPI', $primaryCandle->price_date);
+$latestCpi = $economy?->latestAvailable('CPI', $event->current->timestamp);
 $cpiForPeriod = $economy?->valueAt(
     'CPI',
     new DateTimeImmutable('2026-08-01'),
-    $primaryCandle->price_date,
+    $event->current->timestamp,
 );
 ```
 
@@ -139,10 +148,10 @@ that was publicly released by the current primary candle:
 
 ```php
 $relatedSeries = $context->relatedMarketPairs[$relatedPairId] ?? null;
-$relatedCandle = $relatedSeries?->candleAt($primaryCandle->price_date);
+$relatedCandle = $relatedSeries?->candleAt($event->current->timestamp);
 
 $economy = $context->fundamentals()->get($fundamentalId);
-$cpi = $economy?->latestAvailable('CPI', $primaryCandle->price_date);
+$cpi = $economy?->latestAvailable('CPI', $event->current->timestamp);
 $cpiValue = $cpi?->value;
 ```
 
@@ -171,8 +180,8 @@ preloads the primary pair's linked news; no database query is made from the
 strategy. Use the candle timestamp as the knowledge boundary:
 
 ```php
-$availableNews = $context->news()->availableAt($primaryCandle->price_date);
-$activeImpacts = $context->news()->impactActiveAt($primaryCandle->price_date);
+$availableNews = $context->news()->availableAt($event->current->timestamp);
+$activeImpacts = $context->news()->impactActiveAt($event->current->timestamp);
 
 foreach ($activeImpacts as $item) {
     $directionalImpact = $item->impactScore; // -1 bearish, 0 neutral/unknown, +1 bullish
@@ -268,12 +277,9 @@ relevant Backtest tests using the project's [test instructions](../getting-start
 
 ## Important behavior and limitations
 
-- Signals are computed from candles including their close values, but an entry
-  decision can be executed at that same candle's open. The signal therefore
-  has access to information that would not have been available at that open.
-  This is a potential look-ahead bias in the current example flow; treat
-  results accordingly. This guide documents the behavior rather than changing
-  strategy timing.
+- Signals are computed at candle `Close`, and the example strategy emits an
+  entry at the next candle's `Open`. Other custom strategies can still create
+  look-ahead bias if they use unfinished candle values.
 - Strategy-defined risk is a sizing request, not a guarantee of realized loss.
   Slippage, gaps, partial fills, transaction costs, and execution rules can
   change actual outcomes.

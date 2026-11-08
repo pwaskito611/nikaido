@@ -9,9 +9,11 @@ use Gauss\Number\Number;
 use Gauss\TimeSeries\Smoothing\MovingAverage;
 use Gauss\TimeSeries\TimeSeries;
 use Generator;
+use Nikaido\Strategy\Enums\IntrabarPhase;
 use Nikaido\Strategy\Enums\StrategySignal;
 use Nikaido\Strategy\Models\StrategyDecision;
 use Nikaido\Strategy\Models\StrategyExecutionContext;
+use Nikaido\Strategy\Models\StrategyMarketEvent;
 use UnexpectedValueException;
 
 const FAST_EMA_PERIOD = 20;
@@ -23,89 +25,118 @@ const TAKE_PROFIT_RISK_MULTIPLE = 2.0;
  * Illustrative strategy only: replace this logic and adjust the src/ structure
  * to fit your strategy while preserving the established backtest contract.
  *
- * @param  iterable<object>  $candles  Chronological candles including warm-up data.
+ * @param  iterable<StrategyMarketEvent>  $marketEvents  Current intrabar prices with completed candle history.
  * @return Generator<int, StrategyDecision>
  */
-function main(iterable $candles, StrategyExecutionContext $context): Generator
+function main(iterable $marketEvents, StrategyExecutionContext $context): Generator
 {
-    $candleList = Vec::empty();
-    $closes = Vec::empty();
+    $completedFast = null;
+    $completedSlow = null;
+    $completedCloses = Vec::empty();
+    $historyInitialized = false;
+    $pendingSignal = StrategySignal::None;
+    $openCandleTimestamp = null;
+    $lastProcessedCloseTimestamp = null;
 
-    foreach ($candles as $candle) {
-        if (! is_numeric($candle->close)) {
-            throw new UnexpectedValueException('Every candle must have a numeric close for MA cross analysis.');
+    foreach ($marketEvents as $event) {
+        if (! $event instanceof StrategyMarketEvent) {
+            throw new UnexpectedValueException('Strategy input must contain StrategyMarketEvent values.');
+        }
+        $candleTimestamp = $event->current->timestamp->format('Y-m-d H:i:s.u');
+
+        if (! $historyInitialized) {
+            foreach ($event->previousCandles as $candle) {
+                if (! is_numeric($candle->close)) {
+                    throw new UnexpectedValueException('Every completed candle must have a numeric close for MA cross analysis.');
+                }
+                $close = (float) $candle->close;
+                $completedFast = nextExponentialMovingAverage($completedFast, $close, FAST_EMA_PERIOD);
+                $completedSlow = nextExponentialMovingAverage($completedSlow, $close, SLOW_EMA_PERIOD);
+                $completedCloses = $completedCloses->append($close);
+                if ($completedCloses->count() >= TREND_MA_PERIOD) {
+                    $completedCloses = $completedCloses->tail();
+                }
+            }
+            $historyInitialized = true;
         }
 
-        $candleList = $candleList->append($candle);
-        $closes = $closes->append((float) $candle->close);
-    }
-
-    if ($closes->count() < TREND_MA_PERIOD) {
-        foreach ($candleList as $index => $_candle) {
-            yield $index => new StrategyDecision(StrategySignal::None, null, null);
-        }
-
-        return;
-    }
-
-    $fastEma = exponentialMovingAverage($closes, FAST_EMA_PERIOD);
-    $slowEma = exponentialMovingAverage($closes, SLOW_EMA_PERIOD);
-    $trendMa = MovingAverage::smooth(TimeSeries::of($closes->toArray()), TREND_MA_PERIOD, false);
-
-    foreach ($candleList as $index => $candle) {
-        if ($index < TREND_MA_PERIOD - 1) {
-            yield $index => new StrategyDecision(StrategySignal::None, null, null);
+        if ($event->current->phase === IntrabarPhase::Open) {
+            $openCandleTimestamp = $candleTimestamp;
+            $decision = $pendingSignal === StrategySignal::None
+                ? new StrategyDecision(StrategySignal::None, null, null)
+                : entryDecision($event, $pendingSignal, $context);
+            $pendingSignal = StrategySignal::None;
+            yield $decision;
 
             continue;
         }
 
-        $crossedUp = $fastEma->at($index - 1) <= $slowEma->at($index - 1)
-            && $fastEma->at($index) > $slowEma->at($index);
-        $crossedDown = $fastEma->at($index - 1) >= $slowEma->at($index - 1)
-            && $fastEma->at($index) < $slowEma->at($index);
-        $trendAverage = (float) $trendMa->valueAt($index)->value();
-        $close = $closes->at($index);
+        if ($event->current->phase === IntrabarPhase::Close) {
+            if (($openCandleTimestamp !== null && $openCandleTimestamp !== $candleTimestamp)
+                || $lastProcessedCloseTimestamp === $candleTimestamp) {
+                yield new StrategyDecision(StrategySignal::None, null, null);
 
-        $decision = $crossedUp && $close > $trendAverage
-            ? entryDecision($candle, StrategySignal::Long, $context)
-            : ($crossedDown && $close < $trendAverage
-                ? entryDecision($candle, StrategySignal::Short, $context)
-                : new StrategyDecision(StrategySignal::None, null, null));
+                continue;
+            }
+            $lastProcessedCloseTimestamp = $candleTimestamp;
+            $price = $event->current->mid;
+            $currentFast = nextExponentialMovingAverage($completedFast, $price, FAST_EMA_PERIOD);
+            $currentSlow = nextExponentialMovingAverage($completedSlow, $price, SLOW_EMA_PERIOD);
+            $trendPrices = $completedCloses->append($price);
 
-        yield $index => $decision;
+            if ($trendPrices->count() >= TREND_MA_PERIOD) {
+                $trendMa = MovingAverage::smooth(TimeSeries::of($trendPrices->toArray()), TREND_MA_PERIOD, false);
+                $trendAverage = (float) $trendMa->valueAt(TREND_MA_PERIOD - 1)->value();
+                $crossedUp = $completedFast !== null && $completedSlow !== null
+                    && $completedFast <= $completedSlow && $currentFast > $currentSlow;
+                $crossedDown = $completedFast !== null && $completedSlow !== null
+                    && $completedFast >= $completedSlow && $currentFast < $currentSlow;
+                $pendingSignal = $crossedUp && $price > $trendAverage
+                    ? StrategySignal::Long
+                    : ($crossedDown && $price < $trendAverage
+                        ? StrategySignal::Short
+                        : StrategySignal::None);
+            } else {
+                $pendingSignal = StrategySignal::None;
+            }
+
+            $completedFast = $currentFast;
+            $completedSlow = $currentSlow;
+            $completedCloses = $completedCloses->append($price);
+            if ($completedCloses->count() >= TREND_MA_PERIOD) {
+                $completedCloses = $completedCloses->tail();
+            }
+        }
+
+        yield new StrategyDecision(StrategySignal::None, null, null);
     }
 }
 
-/**
- * @param  Vec<float>  $prices
- * @return Vec<float>
- */
-function exponentialMovingAverage(Vec $prices, int $period): Vec
+function nextExponentialMovingAverage(?float $previous, float $price, int $period): float
 {
     $alpha = 2 / ($period + 1);
-    $ema = Vec::empty();
-    $previous = null;
 
-    foreach ($prices as $price) {
-        $previous = $previous === null
-            ? $price
-            : $alpha * $price + (1 - $alpha) * $previous;
-        $ema = $ema->append($previous);
-    }
-
-    return $ema;
+    return $previous === null
+        ? $price
+        : $alpha * $price + (1 - $alpha) * $previous;
 }
 
 function entryDecision(
-    object $candle,
+    StrategyMarketEvent $event,
     StrategySignal $signal,
     StrategyExecutionContext $context,
 ): StrategyDecision {
-    $quoteStopLoss = $signal === StrategySignal::Long ? $candle->bid_low : $candle->ask_high;
-    $fallbackStopLoss = $signal === StrategySignal::Long ? $candle->low : $candle->high;
+    if ($event->previousCandles->isEmpty()) {
+        return new StrategyDecision(StrategySignal::None, null, null);
+    }
+
+    $previousCandle = $event->previousCandles->at($event->previousCandles->count() - 1);
+    $quoteStopLoss = $signal === StrategySignal::Long ? $previousCandle->bid_low : $previousCandle->ask_high;
+    $fallbackStopLoss = $signal === StrategySignal::Long ? $previousCandle->low : $previousCandle->high;
     $stopLoss = is_numeric($quoteStopLoss) ? $quoteStopLoss : $fallbackStopLoss;
-    $entryQuote = $signal === StrategySignal::Long ? $candle->ask_open : $candle->bid_open;
-    $entry = is_numeric($entryQuote) ? $entryQuote : $candle->open;
+    $entry = $signal === StrategySignal::Long
+        ? ($event->current->ask ?? $event->current->mid)
+        : ($event->current->bid ?? $event->current->mid);
 
     if (! is_numeric($stopLoss) || ! is_numeric($entry)
         || ! is_finite((float) $stopLoss) || ! is_finite((float) $entry)) {

@@ -63,6 +63,7 @@ class PrepareBacktestEvaluationPageAction
         )
             ->map(static fn (string $component): string => str_replace('_', ' ', $component))
             ->toArray();
+        $rejectedOrders = $this->rejectedOrders($result);
 
         return [
             'backtest' => $result,
@@ -71,6 +72,15 @@ class PrepareBacktestEvaluationPageAction
             'openedOrderCount' => $orderHistory
                 ->filter(static fn (array $order): bool => empty($order['portfolio_entry_rejected']))
                 ->count(),
+            'rejectedOrders' => $rejectedOrders,
+            'engineRejectedOrderCount' => count(array_filter(
+                $rejectedOrders,
+                static fn (array $order): bool => $order['source'] === 'engine',
+            )),
+            'sharedRejectedOrderCount' => count(array_filter(
+                $rejectedOrders,
+                static fn (array $order): bool => $order['source'] === 'shared_portfolio',
+            )),
             'closedOrderCount' => $orderHistory
                 ->filter(static fn (array $order): bool => ($order['close_date'] ?? null) !== null)
                 ->count(),
@@ -79,6 +89,7 @@ class PrepareBacktestEvaluationPageAction
                 ->foldLeft(0.0, static fn (float $total, float $amount): float => $total + $amount),
             'modeledCostLabels' => implode(', ', $modeledCostLabels),
             'orders' => $analysis->orders
+                ->filter(static fn (BacktestAnalysisOrder $order): bool => ! $order->portfolioEntryRejected)
                 ->map(static fn (BacktestAnalysisOrder $order): array => $order->toPresentationArray())
                 ->toArray(),
             'decisions' => $this->paginateDecisions($request, $analysis),
@@ -104,6 +115,83 @@ class PrepareBacktestEvaluationPageAction
             'returnUrl' => $returnUrl,
             'successfulPairCount' => $successfulPairCount,
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $result
+     * @return list<array{pair: ?string, order_id: int|string|null, date: ?string, signal: string, quantity: int|float|string|null, quantity_unit: string, reason: string, source: string}>
+     */
+    private function rejectedOrders(array $result): array
+    {
+        $rejectedOrders = [];
+        foreach ($result['order_history'] ?? [] as $order) {
+            if (! is_array($order) || empty($order['portfolio_entry_rejected'])) {
+                continue;
+            }
+
+            $rejectedOrders[] = [
+                'pair' => is_string($order['pair'] ?? $result['pair'] ?? null)
+                    ? ($order['pair'] ?? $result['pair'])
+                    : null,
+                'order_id' => is_int($order['id'] ?? null) || is_string($order['id'] ?? null)
+                    ? $order['id']
+                    : null,
+                'date' => is_string($order['open_date'] ?? null) ? $order['open_date'] : null,
+                'signal' => is_string($order['signal'] ?? null) ? $order['signal'] : 'unknown',
+                'quantity' => is_int($order['requested_position_size'] ?? null)
+                    || is_float($order['requested_position_size'] ?? null)
+                    || is_string($order['requested_position_size'] ?? null)
+                    ? $order['requested_position_size']
+                    : null,
+                'quantity_unit' => is_string($order['quantity_unit'] ?? null) ? $order['quantity_unit'] : 'units',
+                'reason' => is_string($order['portfolio_rejection_reason'] ?? null)
+                    ? $order['portfolio_rejection_reason']
+                    : (is_string($order['close_reason'] ?? null) ? $order['close_reason'] : 'shared_capital_rejected'),
+                'source' => 'shared_portfolio',
+            ];
+        }
+
+        foreach ($result['results'] ?? [] as $decision) {
+            if (! is_array($decision) || ($decision['entry_order_status'] ?? null) !== 'rejected') {
+                continue;
+            }
+            $candle = is_array($decision['candle'] ?? null) ? $decision['candle'] : [];
+            $date = $candle['price_date'] ?? null;
+            if ($date instanceof \DateTimeInterface) {
+                $date = $date->format('Y-m-d H:i:s');
+            }
+
+            $rejectedOrders[] = [
+                'pair' => is_string($decision['pair'] ?? $result['pair'] ?? null)
+                    ? ($decision['pair'] ?? $result['pair'])
+                    : null,
+                'order_id' => null,
+                'date' => is_string($date) ? $date : null,
+                'signal' => is_string($decision['signal'] ?? null) ? $decision['signal'] : 'unknown',
+                'quantity' => is_int($decision['quantity'] ?? null)
+                    || is_float($decision['quantity'] ?? null)
+                    || is_string($decision['quantity'] ?? null)
+                    ? $decision['quantity']
+                    : null,
+                'quantity_unit' => is_string($decision['quantity_unit'] ?? null) ? $decision['quantity_unit'] : 'units',
+                'reason' => is_string($decision['entry_rejection_reason'] ?? null)
+                    ? $decision['entry_rejection_reason']
+                    : 'engine_rejected',
+                'source' => 'engine',
+            ];
+        }
+
+        usort($rejectedOrders, static fn (array $left, array $right): int => [
+            $left['date'] ?? '',
+            $left['pair'] ?? '',
+            $left['source'],
+        ] <=> [
+            $right['date'] ?? '',
+            $right['pair'] ?? '',
+            $right['source'],
+        ]);
+
+        return $rejectedOrders;
     }
 
     private function paginateDecisions(

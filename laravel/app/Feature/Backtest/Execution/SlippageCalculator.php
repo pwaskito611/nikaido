@@ -72,12 +72,14 @@ final class SlippageCalculator
     ): float {
         $volatilityPips = 0.0;
         if ($this->config->volatilityFactor > 0) {
-            if (! is_numeric($candle->high) || ! is_numeric($candle->low)
-                || ! is_finite((float) $candle->high) || ! is_finite((float) $candle->low)
-                || (float) $candle->high < (float) $candle->low) {
+            $high = $candle->source_high ?? $candle->high;
+            $low = $candle->source_low ?? $candle->low;
+            if (! is_numeric($high) || ! is_numeric($low)
+                || ! is_finite((float) $high) || ! is_finite((float) $low)
+                || (float) $high < (float) $low) {
                 throw new UnexpectedValueException('Dynamic slippage requires valid candle high and low values when the volatility factor is enabled.');
             }
-            $volatilityPips = ((float) $candle->high - (float) $candle->low) / $pipSize;
+            $volatilityPips = ((float) $high - (float) $low) / $pipSize;
         }
 
         $volumeImpactPips = 0.0;

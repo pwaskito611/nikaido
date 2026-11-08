@@ -6,10 +6,10 @@ orders and position changes using configured execution rules. It is not a
 connection to a broker and does not replay exchange-level messages or observe
 live liquidity.
 
-The engine is event-driven at the simulation level: it advances chronologically
-through candles and applies relevant order, fill, exit, and capital changes as
-they occur in that simulated timeline. This does not mean the application uses
-a general event bus. In shared-capital multi-pair runs, each pair is simulated
+The engine is event-driven at the simulation level: it expands each candle to
+seven ordered intrabar price points and applies relevant order, fill, exit, and
+capital changes as they occur in that timeline. This does not mean the
+application uses a general event bus. In shared-capital multi-pair runs, each pair is simulated
 independently first, then its recorded events are replayed together by
 timestamp; this is not one live-interleaved strategy. See
 [the engine lifecycle](../features/backtest-engine.md#execution-lifecycle) and
@@ -28,13 +28,14 @@ earlier candles to warm up the current moving-average strategy. It does not
 resample a timeframe, synthesize missing bars, or convert timestamp zones.
 Data selection details are in [Market data](../user-guide/market-data.md).
 
-The injected Strategy produces one decision for each loaded candle. In the
-current application it delegates to a moving-average crossover with a
-200-period trend filter. A decision can request `Long`, `Short`, `None`, or
+The injected Strategy produces one decision for each loaded intrabar point,
+using only completed prior candles and the current point. In the current
+application it delegates to a moving-average crossover with a 200-period trend
+filter. A decision can request `Long`, `Short`, `None`, or
 `Close`; a long/short signal includes a requested quantity, stop, and target,
 and can optionally specify a limit entry. The strategy does not submit a real
-order. The Backtest process interprets the decision using its candle-based
-entry, exit, fill, cost, and capital rules.
+order. The Backtest process interprets the decision using the ordered intrabar
+path for entry, exit, fills, costs, and capital changes.
 
 The process records decisions, one position-level order record per entry,
 entry/exit fills, costs, and realized capital movements. Multiple partial
@@ -45,8 +46,8 @@ completed trade P&L.
 
 ```mermaid
 flowchart LR
-    Data["Stored candles<br/>pair + timeframe + window"] --> Strategy["Strategy decisions<br/>one per candle"]
-    Strategy --> Simulation["Candle-based execution<br/>orders, fills, exits, costs"]
+    Data["Stored candles<br/>pair + timeframe + window"] --> Strategy["Strategy decisions<br/>one per intrabar event"]
+    Strategy --> Simulation["Intrabar-path execution<br/>orders, fills, exits, costs"]
     Simulation --> Records["Decision/order history<br/>realized capital changes"]
     Records --> Analysis["Metrics and optional<br/>post-backtest analyses"]
 ```
@@ -58,19 +59,22 @@ capital, schedule, and execution configuration. If these inputs and ordering
 are unchanged, a single-pair simulation is deterministic. That does not make
 the simulated fills equivalent to live fills:
 
-- Candle OHLC does not reveal the sequence of prices inside a bar. If a stop
-  and target are both reached in one candle, Nikaido chooses the stop first.
+- Candle OHLC does not reveal the true sequence of prices inside a bar. Nikaido
+  uses a deterministic path: bullish `Open → Low → Midpoint → High → Close`,
+  bearish `Open → High → Midpoint → Low → Close`; doji uses the bullish path.
+  The first order threshold crossed on that assumed path is processed first.
 - A stop or target that is reached is filled at its configured level, then
   configured slippage is applied; a gap-through fill is not reconstructed
   from tick data.
-- Market decisions can be generated using the candle close while the market
-  entry is priced from that same candle's open. This timing can use
-  information that would not have been available at the open.
+- Strategy decisions are generated as each simulated point is observed, not
+  from later points in the same candle. This removes the prior close-to-open
+  look-ahead pattern, but does not make the assumed OHLC path actual tick data.
 - Quote prices fall back to general OHLC when unavailable. No spread is
   invented when only general OHLC is present.
 - Fixed partial fills use a configured quantity ratio. The optional volume
-  mode uses only candles explicitly marked with traded volume; it does not
-  treat tick volume as traded quantity or model order-book liquidity.
+  mode splits traded candle volume across the seven simulated points and applies
+  the configured participation cap to each point; tick volume is not treated
+  as traded quantity and order-book liquidity is not modeled.
 
 These are material simulation assumptions, not implementation details to
 ignore when interpreting a result. Order-level rules are described in

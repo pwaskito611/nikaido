@@ -35,6 +35,12 @@ class PrepareBacktestEvaluationPageActionTest extends TestCase
         );
 
         $this->assertSame(1, $page['openedOrderCount']);
+        $this->assertCount(2, $page['rejectedOrders']);
+        $this->assertSame(1, $page['engineRejectedOrderCount']);
+        $this->assertSame(1, $page['sharedRejectedOrderCount']);
+        $this->assertSame('insufficient_shared_initial_margin', $page['rejectedOrders'][0]['reason']);
+        $this->assertSame('below_minimum_quantity', $page['rejectedOrders'][1]['reason']);
+        $this->assertCount(1, $page['orders']);
         $this->assertSame(1, $page['closedOrderCount']);
         $this->assertSame(['commission' => 2.5, 'exchange_fee' => 1.25], $page['tradeCostTotals']);
         $this->assertSame(3.75, $page['totalAdditionalTradeCosts']);
@@ -45,6 +51,14 @@ class PrepareBacktestEvaluationPageActionTest extends TestCase
         $this->assertSame('/workbench/tests/results', $page['analysisAction']);
         $this->assertSame('Test results', $page['resultsTitle']);
         $this->assertSame('/workbench/tests/create', $page['returnUrl']);
+
+        $pageForView = $page;
+        $pageForView['orders'] = [];
+        $this->withViewErrors([])
+            ->view('workbench.tests.results', $pageForView)
+            ->assertSee('Rejected orders')
+            ->assertSee('insufficient shared initial margin')
+            ->assertSee('below minimum quantity');
     }
 
     /**
@@ -53,13 +67,23 @@ class PrepareBacktestEvaluationPageActionTest extends TestCase
     private function backtestResult(): array
     {
         return [
+            'pair' => 'EUR/USD',
+            'timeframe' => '1h',
+            'from' => '2026-10-12 00:00:00',
+            'to' => '2026-10-12 23:59:59',
             'initial_capital' => 1000.0,
+            'ending_capital' => 1005.0,
             'results' => array_map(
                 static fn (int $index): array => [
                     'candle' => [
                         'price_date' => sprintf('2026-10-12 10:%02d:00', $index),
                     ],
-                    'signal' => 'none',
+                    'signal' => $index === 59 ? 'long' : 'none',
+                    'quantity' => $index === 59 ? 1.0 : null,
+                    'stop_loss' => null,
+                    'take_profit' => null,
+                    'entry_order_status' => $index === 59 ? 'rejected' : null,
+                    'entry_rejection_reason' => $index === 59 ? 'below_minimum_quantity' : null,
                 ],
                 range(0, 59),
             ),
@@ -85,11 +109,20 @@ class PrepareBacktestEvaluationPageActionTest extends TestCase
                     'open_date' => '2026-10-12 09:01:00',
                     'close_date' => null,
                     'portfolio_entry_rejected' => true,
+                    'portfolio_rejection_reason' => 'insufficient_shared_initial_margin',
                     'trade_costs' => [],
                     'exit_fills' => [],
                 ],
             ],
             'execution_config' => [
+                'slippage_enabled' => false,
+                'slippage_pips' => 0.0,
+                'slippage_pip_size' => null,
+                'partial_fill_enabled' => false,
+                'partial_fill_mode' => 'fixed',
+                'partial_fill_ratio' => 1.0,
+                'unfilled_order_policy' => 'keep',
+                'include_cash_flows' => false,
                 'trade_costs' => [
                     'enabled' => true,
                     'components' => [

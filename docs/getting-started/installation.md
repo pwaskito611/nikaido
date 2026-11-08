@@ -12,8 +12,9 @@ assume Linux, the platform required by Nikaido's bundled `nikaido:start` and
   extensions, including OpenSSL, Fileinfo, tokenizer, XML/DOM, and JSON.
 - Node.js 20 or later and npm to install and build the Vite frontend assets;
   locked frontend dependencies include packages requiring Node 20+.
-- Linux and the PHP POSIX extension for `nikaido:start` and `nikaido:stop`.
-  These commands also use `/proc` to track their child processes.
+- Linux and the PHP POSIX extension for `nikaido:start` and `nikaido:stop`; the
+  supervised worker started by `nikaido:start` also requires the PHP PCNTL
+  extension. These commands use `/proc` to track their child processes.
 - No separate database server, queue broker, Redis service, or mail service is
   required for the default local setup. SQLite, database-backed cache/session/
   queue, and log mail are configured in `.env.example`.
@@ -81,8 +82,11 @@ From the project root on Linux:
 php artisan nikaido:start
 ```
 
-The command starts the web server at `http://127.0.0.1:8000` and a queue worker.
-It reports both process IDs and writes logs to
+The command starts the web server at `http://127.0.0.1:8000` and a supervised
+queue worker. The supervisor runs `php artisan queue:work --tries=1 --timeout=0`
+and restarts that process one second after it exits. A job that Laravel has
+already marked failed is not retried by restarting the worker. It reports both
+process IDs and writes logs to
 `laravel/storage/logs/nikaido-server.log` and
 `laravel/storage/logs/nikaido-worker.log`. The
 queue worker is needed for queued market-type backtests. The command accepts

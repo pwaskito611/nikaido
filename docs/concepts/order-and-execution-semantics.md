@@ -1,7 +1,7 @@
 # Order and execution semantics
 
-Nikaido turns strategy decisions into simulated candle-based orders. The
-recorded order is a position-level history, not a broker order ledger: it
+Nikaido turns Strategy decisions into orders evaluated at simulated intrabar
+price points. The recorded order is a position-level history, not a broker order ledger: it
 groups one entry intent with any entry fills, exit fills, costs, and remaining
 position quantity.
 
@@ -38,24 +38,25 @@ quantities to understand actual progress.
 
 ## Price selection and triggers
 
-The engine uses quote-side prices when numeric and otherwise falls back to
-the corresponding general OHLC field. It does not synthesize a spread.
+The engine uses the current event's quote-side price when numeric and otherwise
+falls back to its midpoint price. When a quote side is missing, it estimates
+the spread from available bid/ask OHLC observations; that estimate is a
+simulation assumption, not a reconstructed quote stream.
 
 | Operation | Preferred quote and condition | General-price fallback |
 |---|---|---|
-| Long market entry | `ask_open` | `open` |
-| Short market entry | `bid_open` | `open` |
-| Long stop/target test | `bid_low` / `bid_high` | `low` / `high` |
-| Short stop/target test | `ask_high` / `ask_low` | `high` / `low` |
-| Buy limit trigger | `ask_low <= limit` | `low <= limit` |
-| Sell limit trigger | `bid_high >= limit` | `high >= limit` |
-| Long `Close` | `bid_open` | `open` |
-| Short `Close` | `ask_open` | `open` |
+| Long market entry | Current-point ask | Current-point midpoint |
+| Short market entry | Current-point bid | Current-point midpoint |
+| Long stop/target test | Current-point bid | Current-point midpoint |
+| Short stop/target test | Current-point ask | Current-point midpoint |
+| Buy limit trigger | Current-point ask `<= limit` | Current-point midpoint `<= limit` |
+| Sell limit trigger | Current-point bid `>= limit` | Current-point midpoint `>= limit` |
+| Long `Close` | Current-point bid | Current-point midpoint |
+| Short `Close` | Current-point ask | Current-point midpoint |
 
-When a limit triggers, a favorable side-specific open through the limit is
-used for price improvement; otherwise the limit is the reference price.
-Slippage is applied, but the final limit fill remains no worse than the
-specified limit.
+When a limit triggers, a favorable Open-point price through the limit is used
+for price improvement; otherwise the limit is the reference price. Slippage is
+applied, but the final limit fill remains no worse than the specified limit.
 
 Stop-loss and take-profit are exit conditions attached to the position, not
 independent stop-entry or limit-exit order types. When a threshold is reached,
@@ -65,30 +66,31 @@ reference. The configured entry schedule gates strategy decisions, but
 existing positions continue to be checked for price exits outside active
 hours/days.
 
-## Intrabar ambiguity, gaps, and fills
+## Intrabar path, gaps, and fills
 
-OHLC bars do not reveal whether the high or low occurred first. If both stop
-and target conditions are met in one candle, stop-loss has precedence. This
-is a fixed adverse tie rule, not a recovered intrabar path. Newly opened
-market entries are not checked against their stop/target using the same
-candle's range in that pass. A newly triggered limit entry also skips
-stop/target evaluation for its trigger candle.
+OHLC bars do not reveal the real order of prices within the candle. Nikaido
+simulates bullish bars as `Open → Low → Midpoint → High → Close` and bearish
+bars as `Open → High → Midpoint → Low → Close`; a doji follows the bullish
+path. Each point is evaluated in sequence, so if both stop and target are
+inside the candle range, the first one crossed on the assumed path takes
+precedence. Strategy receives prior completed candles and the current point,
+not future points. The five-point path and midpoint are deterministic
+approximations, not recovered tick history.
 
 The level-based stop/target fill does not model a gap-through fill at the
-next available market price. A close at a stop or target can therefore
-differ from how an actual order would execute during a gap. A market entry
-may be evaluated from a signal that used the same candle's close but filled
-at its open; this is a look-ahead risk in the current strategy timing.
+next available market price. A close at a stop or target can therefore differ
+from how an actual order would execute during a gap.
 
 Fixed slippage is a configured adverse price adjustment, not a volatility
 model. Fixed partial fills use a configured fraction of requested quantity per
-eligible attempt. The optional volume mode caps all fills on each candle at
-explicitly marked traded candle volume times the participation rate. Missing
-or untyped volume provides no capacity; tick volume is rejected and never
-substituted. `keep` retries an unfilled remainder on later eligible candles;
-`cancel` cancels that remainder. A cancelled exit remainder leaves the
-remaining position open. Queue priority, order-book depth, broker acceptance,
-and market impact are not modeled.
+eligible attempt. The optional volume mode splits explicitly traded candle
+volume equally across the five points, preserves the candle total, then applies
+the participation rate to each point. Missing or untyped volume provides no
+capacity; tick volume is rejected and never substituted. `keep` retries an
+unfilled remainder at later points; `cancel` cancels an entry remainder at the
+candle Close or an exit remainder at its event attempt. A cancelled exit
+remainder leaves the remaining position open. Queue priority, order-book
+depth, broker acceptance, and market impact are not modeled.
 
 There is no general-purpose Workbench order ticket, independent stop-order
 API, broker order state machine, expiry/time-in-force, or exchange rejection

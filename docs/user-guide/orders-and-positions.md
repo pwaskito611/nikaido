@@ -76,11 +76,10 @@ simulation of price gaps. A target stop may therefore not represent the exact
 market execution during a gap. Quote fallback, slippage, and partial fills
 also affect the final fill.
 
-Entry decisions generated from a candle are evaluated as the engine walks
-that candle sequence. The supplied moving-average strategy uses the candle
-close series while the entry can be filled at the same candle's open. This
-timing mismatch can create look-ahead bias; it is an important limitation when
-interpreting results.
+The supplied moving-average strategy evaluates the completed candle close and
+emits a qualifying entry at the next candle's open. It returns no entry signal
+at the intervening intrabar points. Custom strategies should also avoid using
+unfinished candle values for decisions that execute earlier in that candle.
 
 For market-type runs, each pair first generates local order history. A
 portfolio synchronization step merges events in timestamp order, processes

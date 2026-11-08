@@ -135,7 +135,7 @@ sequenceDiagram
     Configured->>Run: execute(SpecificPairTestConfig)
     Run->>PairRepo: findWithPricesBetween(...)
     Run->>Process: execute(config, market data)
-    Process->>Strategy: execute(candles, context)
+    Process->>Strategy: execute(marketEvents, context)
     Strategy-->>Process: Decision sequence
     Process-->>Run: Decisions, orders, capital, execution config
     Run-->>Configured: Backtest result

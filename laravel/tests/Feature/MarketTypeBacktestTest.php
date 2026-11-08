@@ -113,6 +113,39 @@ class MarketTypeBacktestTest extends TestCase
             ->assertSee('php artisan queue:work --tries=1 --timeout=0');
     }
 
+    public function test_all_categories_backtest_queues_eligible_pairs_across_categories(): void
+    {
+        Bus::fake();
+        $forex = MarketType::create(['name' => 'Forex']);
+        $commodity = MarketType::create(['name' => 'Commodity']);
+        $index = MarketType::create(['name' => 'Index']);
+        $timeframe = TimeframeType::create(['name' => '1h']);
+        $forexPair = $this->createPairWithPrice($forex, 'EUR', 'USD', $timeframe, '2026-10-10 10:00:00');
+        $commodityPair = $this->createPairWithPrice($commodity, 'XAU', 'USD', $timeframe, '2026-10-10 10:00:00');
+        $excludedPair = $this->createPairWithPrice($index, 'US', '500', $timeframe, '2026-10-10 10:00:00');
+
+        $this->get('/workbench/tests/create')
+            ->assertOk()
+            ->assertSee('All categories');
+
+        $this->post('/workbench/tests', $this->requestPayload([
+            'market_type_id' => 'all',
+            'timeframe_type_id' => $timeframe->id,
+            'excluded_pair_ids' => [$excludedPair->id],
+        ]))->assertRedirect('/workbench/tests/market-type-runs/1');
+
+        $run = MarketTypeBacktestRun::query()->findOrFail(1);
+        $this->assertNull($run->market_type_id);
+        $this->assertSame('All Categories', $run->market_type_name);
+        $this->assertSame(2, $run->total_pairs);
+        $this->assertEqualsCanonicalizing(
+            [$forexPair->id, $commodityPair->id],
+            $run->pairRuns()->pluck('pair_id')->all(),
+        );
+        $this->assertFalse($run->pairRuns()->where('pair_id', $excludedPair->id)->exists());
+        Bus::assertDispatched(RunMarketTypeBacktestPairJob::class, 2);
+    }
+
     public function test_invalid_market_type_is_rejected_and_empty_eligible_set_completes_immediately(): void
     {
         Bus::fake();

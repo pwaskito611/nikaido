@@ -134,6 +134,30 @@ class DatabaseMigrationsTest extends TestCase
         }
     }
 
+    public function test_all_category_backtest_migration_refuses_rollback_when_all_category_runs_exist(): void
+    {
+        DB::table('market_type_backtest_run')->insert([
+            'market_type_id' => null,
+            'market_type_name' => 'All Categories',
+            'configuration' => json_encode([]),
+            'total_pairs' => 0,
+            'status' => 'completed',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $migration = require database_path('migrations/2026_11_08_000000_allow_all_category_backtest_runs.php');
+
+        try {
+            $migration->down();
+            $this->fail('Expected rollback to preserve the All Categories run.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Cannot roll back while All Categories backtest runs exist.', $exception->getMessage());
+        }
+
+        $this->assertTrue(DB::table('market_type_backtest_run')->whereNull('market_type_id')->exists());
+    }
+
     public function test_cash_flow_migration_repairs_indexes_after_a_partial_mysql_migration_failure(): void
     {
         Schema::table('market_pair_cash_flow_import_sessions', function ($table): void {

@@ -47,20 +47,28 @@ class RunWorkbenchBacktestRequest extends FormRequest
             && $this->input('slippage_mode', SlippageMode::Fixed->value) === SlippageMode::Dynamic->value;
         $randomSlippageEnabled = $this->boolean('slippage_enabled')
             && $this->input('slippage_mode', SlippageMode::Fixed->value) === SlippageMode::Random->value;
+        $excludedPairExists = Rule::exists('market_pair', 'id');
+        if ($this->input('market_type_id') !== 'all') {
+            $excludedPairExists->where('market_type_id', $this->input('market_type_id'));
+        }
 
         return [
             'test_type' => ['required', 'in:specific_pair,market_type'],
             'decision_mode' => ['prohibited'],
             'max_gross_leverage' => ['prohibited'],
             'market_pair_id' => ['required_if:test_type,specific_pair', 'nullable', 'integer', 'exists:market_pair,id'],
-            'market_type_id' => ['required_if:test_type,market_type', 'nullable', 'integer', 'exists:market_type,id'],
+            'market_type_id' => [
+                'required_if:test_type,market_type',
+                'nullable',
+                Rule::when(
+                    $this->input('market_type_id') === 'all',
+                    ['in:all'],
+                    ['integer', 'exists:market_type,id'],
+                ),
+            ],
             'capital_mode' => ['required_if:test_type,market_type', 'nullable', 'in:shared,separate'],
             'excluded_pair_ids' => ['sometimes', 'array'],
-            'excluded_pair_ids.*' => [
-                'integer',
-                'distinct',
-                Rule::exists('market_pair', 'id')->where('market_type_id', $this->input('market_type_id')),
-            ],
+            'excluded_pair_ids.*' => ['integer', 'distinct', $excludedPairExists],
             'timeframe_type_id' => ['required', 'integer', 'exists:timeframe_type,id'],
             'initial_capital' => ['required', 'numeric', 'gt:0', 'decimal:0,2'],
             'from' => ['required', 'date_format:Y-m-d H:i:s'],

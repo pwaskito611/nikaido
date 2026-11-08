@@ -20,7 +20,7 @@
             <div class="nav-label">WORKSPACE</div>
             <nav class="sidebar-nav">
                 <a href="{{ route('workbench.index') }}" class="{{ request()->routeIs('workbench.index') ? 'active' : '' }}"><span class="nav-icon">⌂</span> Overview</a>
-                <a href="{{ route('workbench.market-types.index') }}" class="{{ request()->routeIs('workbench.market-types.*') ? 'active' : '' }}"><span class="nav-icon">◈</span> Market types</a>
+                <a href="{{ route('workbench.market-types.index') }}" class="{{ request()->routeIs('workbench.market-types.*') ? 'active' : '' }}"><span class="nav-icon">◈</span> Categories</a>
                 <a href="{{ route('workbench.market-pairs.index') }}" class="{{ request()->routeIs('workbench.market-pairs.*') ? 'active' : '' }}"><span class="nav-icon">⇄</span> Market pairs</a>
                 <a href="{{ route('workbench.fundamentals.index') }}" class="{{ request()->routeIs('workbench.fundamentals.*') ? 'active' : '' }}"><span class="nav-icon">◈</span> Fundamentals</a>
                 <a href="{{ route('workbench.cash-flows.index') }}" class="{{ request()->routeIs('workbench.cash-flows.*') ? 'active' : '' }}"><span class="nav-icon">$</span> Cash flows</a>

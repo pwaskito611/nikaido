@@ -236,14 +236,14 @@ class MarketPairRepository
      * @return LazySeq<MarketPair>
      */
     public function eligibleForMarketTypeBacktest(
-        int $marketTypeId,
+        ?int $marketTypeId,
         int $timeframeTypeId,
         string $from,
         string $to,
         array $excludedPairIds = [],
     ): LazySeq {
         return LazySeq::from($this->model->newQuery()
-            ->where('market_type_id', $marketTypeId)
+            ->when($marketTypeId !== null, fn ($query) => $query->where('market_type_id', $marketTypeId))
             ->when($excludedPairIds !== [], fn ($query) => $query->whereNotIn('id', $excludedPairIds))
             ->whereHas('prices', static function ($query) use ($timeframeTypeId, $from, $to): void {
                 $query->where('timeframe_type_id', $timeframeTypeId)

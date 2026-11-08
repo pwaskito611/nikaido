@@ -21,7 +21,7 @@
             <div class="overview-cycle-step">
                 <span class="overview-step-index">01</span>
                 <div><strong>Prepare the universe and research data</strong><p>Define pairs and timeframes, then link company or economic fundamentals and asset cash-flow events.</p></div>
-                <a href="{{ route('workbench.market-types.index') }}">Market types <span>↗</span></a>
+                <a href="{{ route('workbench.market-types.index') }}">Categories <span>↗</span></a>
             </div>
             <div class="overview-cycle-step">
                 <span class="overview-step-index">02</span>
@@ -30,7 +30,7 @@
             </div>
             <div class="overview-cycle-step">
                 <span class="overview-step-index">03</span>
-                <div><strong>Configure and evaluate a backtest</strong><p>Run a pair or market type, choose portfolio-target leverage controls, and review performance and robustness outputs.</p></div>
+                <div><strong>Configure and evaluate a backtest</strong><p>Run a pair or one or all categories, choose portfolio-target leverage controls, and review performance and robustness outputs.</p></div>
                 <a href="{{ route('workbench.tests.create') }}">Backtest setup <span>↗</span></a>
             </div>
         </div>
@@ -45,12 +45,12 @@
             <div class="overview-link-list">
                 <a href="{{ route('workbench.market-types.index') }}">
                     <span class="overview-link-code">01</span>
-                    <span class="overview-link-copy"><strong>Market types</strong><small>Classify groups of market pairs.</small></span>
+                    <span class="overview-link-copy"><strong>Categories</strong><small>Classify groups of market pairs.</small></span>
                     <span class="overview-link-arrow">↗</span>
                 </a>
                 <a href="{{ route('workbench.market-pairs.index') }}">
                     <span class="overview-link-code">02</span>
-                    <span class="overview-link-copy"><strong>Market pairs</strong><small>Manage instruments and their market type.</small></span>
+                    <span class="overview-link-copy"><strong>Market pairs</strong><small>Manage instruments and their category.</small></span>
                     <span class="overview-link-arrow">↗</span>
                 </a>
                 <a href="{{ route('workbench.timeframes.index') }}">

@@ -2,10 +2,13 @@
 
 ## Purpose and availability
 
-A market-type run schedules one backtest job per eligible pair, then combines
-the pair histories for review. Eligibility is based on pair membership and
-matching timeframe candles inside the requested date range; pairs without
-in-range data are skipped. Explicitly excluded pair IDs are also skipped.
+A category run schedules one backtest job per eligible pair, then combines the
+pair histories for review. Select one category or **All Categories**; the
+latter schedules eligible pairs across the entire instrument catalog in the
+same run. Eligibility is based on category scope and matching timeframe
+candles inside the requested date range; pairs without in-range data are
+skipped. Explicitly excluded pair IDs are also skipped and can belong to any
+category when all categories are selected.
 Pairs whose data exists but has no candle in the selected active hours/days
 can still fail when their individual run starts.
 

@@ -11,7 +11,7 @@
         <div class="panel-top"><div><span class="eyebrow">AVAILABLE INSTRUMENTS</span><h2>All market pairs</h2></div><span class="record-count">{{ $marketPairs->total() }} RECORDS</span></div>
         <div class="table-scroll">
             <table>
-                <thead><tr><th>INSTRUMENT</th><th>MARKET TYPE</th><th>PRICE RECORDS</th><th class="align-right">ACTIONS</th></tr></thead>
+                <thead><tr><th>INSTRUMENT</th><th>CATEGORY</th><th>PRICE RECORDS</th><th class="align-right">ACTIONS</th></tr></thead>
                 <tbody>
                 @forelse ($marketPairs as $marketPair)
                     <tr>
@@ -25,7 +25,7 @@
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="4" class="empty-state"><span>⇄</span><strong>No market pairs yet</strong><p>Add a pair after creating a market type.</p><a href="{{ route('workbench.market-pairs.create') }}">Add market pair →</a></td></tr>
+                    <tr><td colspan="4" class="empty-state"><span>⇄</span><strong>No market pairs yet</strong><p>Add an instrument after creating a category.</p><a href="{{ route('workbench.market-pairs.create') }}">Add market pair →</a></td></tr>
                 @endforelse
                 </tbody>
             </table>

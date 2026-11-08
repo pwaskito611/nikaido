@@ -8,15 +8,15 @@
         <a class="button button-secondary" href="{{ route('workbench.market-pairs.index') }}">← Back to list</a>
     </div>
     @if ($marketTypes->isEmpty())
-        <div class="notice notice-error">Create a market type before adding a pair. <a href="{{ route('workbench.market-types.create') }}">Create market type →</a></div>
+        <div class="notice notice-error">Create a category before adding an instrument. <a href="{{ route('workbench.market-types.create') }}">Create category →</a></div>
     @endif
     <form class="form-panel" method="POST" action="{{ $marketPair->exists ? route('workbench.market-pairs.update', $marketPair) : route('workbench.market-pairs.store') }}">
         @csrf
         @if ($marketPair->exists) @method('PUT') @endif
         <div class="panel-top"><div><span class="eyebrow">CFD CONTRACT PROFILE</span><h2>Instrument details</h2></div><span class="card-index">REQUIRED FIELDS *</span></div>
-        <label class="field-label" for="market_type_id">Market type <span>*</span></label>
+        <label class="field-label" for="market_type_id">Category <span>*</span></label>
         <select class="text-input" id="market_type_id" name="market_type_id" required>
-            <option value="">Select a market type</option>
+            <option value="">Select a category</option>
             @foreach ($marketTypes as $marketType)
                 <option value="{{ $marketType->id }}" @selected(old('market_type_id', $marketPair->market_type_id) == $marketType->id)>{{ $marketType->name }}</option>
             @endforeach
@@ -68,7 +68,7 @@
                     class="text-input related-pair-search"
                     id="related-market-pair-search"
                     type="search"
-                    placeholder="Search by pair or market type..."
+                    placeholder="Search by pair or category..."
                     autocomplete="off"
                     aria-controls="related-market-pair-list"
                 >
@@ -126,7 +126,7 @@
                 @error('related_market_pair_ids') <div class="field-error">{{ $message }}</div> @enderror
             </div>
         </div>
-        <div class="field-hint">Symbols are stored in uppercase. Each pair must be unique within its market type.</div>
+        <div class="field-hint">Symbols are stored in uppercase. Each pair must be unique within its category.</div>
         <div class="form-actions"><a class="button button-secondary" href="{{ route('workbench.market-pairs.index') }}">Cancel</a><button class="button button-primary" type="submit" @disabled($marketTypes->isEmpty())>{{ $marketPair->exists ? 'Save changes' : 'Create market pair' }} <span>→</span></button></div>
     </form>
     <script>

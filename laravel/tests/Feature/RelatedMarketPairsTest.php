@@ -69,7 +69,7 @@ class RelatedMarketPairsTest extends TestCase
             ->assertSee('Related Market Pairs')
             ->assertSee('related-market-pair-search')
             ->assertSee('related-pair-list')
-            ->assertSee('Search by pair or market type...')
+            ->assertSee('Search by pair or category...')
             ->assertSee('selected', false);
 
         $this->put("/workbench/market-pairs/{$primary->id}", [

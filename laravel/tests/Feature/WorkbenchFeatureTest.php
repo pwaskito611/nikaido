@@ -27,7 +27,7 @@ class WorkbenchFeatureTest extends TestCase
             ->assertSee('Research intraday and swing ideas')
             ->assertSee('From market data to evaluation')
             ->assertSee('Data import')
-            ->assertSee('Market types')
+            ->assertSee('Categories')
             ->assertSee('Market pairs')
             ->assertSee('Fundamentals')
             ->assertSee('CFD contract adjustments')

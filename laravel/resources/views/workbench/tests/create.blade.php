@@ -9,11 +9,11 @@
     </div>
     @if ($timeframes->isEmpty() || ($marketPairs->isEmpty() && $marketTypes->isEmpty()))
         <div class="empty-workspace">
-            <span class="empty-icon">⇄</span><h2>{{ $timeframes->isEmpty() ? 'No timeframes available' : 'No market types available' }}</h2>
-            <p>{{ $timeframes->isEmpty() ? 'Add a timeframe to choose the candle interval for testing.' : 'Add a market type and pair before running a test.' }}</p>
+            <span class="empty-icon">⇄</span><h2>{{ $timeframes->isEmpty() ? 'No timeframes available' : 'No categories available' }}</h2>
+            <p>{{ $timeframes->isEmpty() ? 'Add a timeframe to choose the candle interval for testing.' : 'Add a category and pair before running a test.' }}</p>
             <div class="heading-actions">
                 @if ($marketTypes->isEmpty())
-                    <a class="button button-secondary" href="{{ route('workbench.market-types.create') }}">Create market type</a>
+                    <a class="button button-secondary" href="{{ route('workbench.market-types.create') }}">Create category</a>
                 @endif
                 @if ($marketPairs->isEmpty())
                     <a class="button button-primary" href="{{ route('workbench.market-pairs.create') }}">Create market pair →</a>
@@ -28,11 +28,11 @@
             <div class="panel-top"><div><span class="eyebrow">TEST PARAMETERS</span><h2>Backtest setup</h2></div><span class="card-index">ENGINE / SINGLE OR PARALLEL</span></div>
             <div class="form-section">
                 <span class="form-section-number">01</span><div class="form-section-body">
-                    <h3>Choose a test type</h3><p>Run a single market pair or all eligible pairs in a market type in parallel.</p>
+                    <h3>Choose a test type</h3><p>Run a single market pair or all eligible pairs in one or all categories in parallel.</p>
                     <label class="field-label" for="test_type">Test type <span>*</span></label>
                     <select class="text-input" id="test_type" name="test_type" required>
                         <option value="specific_pair" @selected(old('test_type', 'specific_pair') === 'specific_pair')>Specific pair test</option>
-                        <option value="market_type" @selected(old('test_type') === 'market_type')>Parallel market type test</option>
+                        <option value="market_type" @selected(old('test_type') === 'market_type')>Parallel category test</option>
                     </select>
                     <div id="specific-pair-fields">
                         <label class="field-label" for="market_pair_id">Market pair <span>*</span></label>
@@ -45,9 +45,10 @@
                         <small class="field-hint">Pairs created before CFD contract profiles were added must be updated in Market Pairs before they can be backtested.</small>
                     </div>
                     <div id="market-type-fields" hidden>
-                        <label class="field-label" for="market_type_id">Market type <span>*</span></label>
+                        <label class="field-label" for="market_type_id">Category <span>*</span></label>
                         <select class="text-input" id="market_type_id" name="market_type_id">
-                            <option value="">Select a market type</option>
+                            <option value="">Select a category</option>
+                            <option value="all" @selected(old('market_type_id') === 'all')>All categories</option>
                             @foreach ($marketTypes as $marketType)
                                 <option value="{{ $marketType->id }}" @selected(old('market_type_id') == $marketType->id)>{{ $marketType->name }}</option>
                             @endforeach
@@ -71,7 +72,7 @@
                                 </label>
                             @endforeach
                         </div>
-                        <small class="field-hint" id="pair-exclusion-empty">Select a market type to see its pairs.</small>
+                        <small class="field-hint" id="pair-exclusion-empty">Select a category to see its pairs.</small>
                     </div>
                 </div>
             </div>
@@ -337,7 +338,8 @@
             const selectedMarketType = marketTypeSelect.value;
             let visibleOptions = 0;
             for (const option of exclusionOptions) {
-                const matchesMarketType = selectedMarketType !== '' && option.dataset.marketTypeId === selectedMarketType;
+                const matchesMarketType = selectedMarketType === 'all'
+                    || (selectedMarketType !== '' && option.dataset.marketTypeId === selectedMarketType);
                 option.hidden = !matchesMarketType;
                 const checkbox = option.querySelector('input');
                 checkbox.disabled = !matchesMarketType || testType.value !== 'market_type';
@@ -347,8 +349,8 @@
             }
             exclusionEmpty.hidden = visibleOptions > 0;
             exclusionEmpty.textContent = selectedMarketType === ''
-                ? 'Select a market type to see its pairs.'
-                : 'This market type has no pairs yet.';
+                ? 'Select a category to see its pairs.'
+                : 'This category has no pairs yet.';
         };
         if (testType) {
             const updateTestTypeFields = () => {

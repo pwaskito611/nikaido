@@ -33,7 +33,7 @@
                     class="text-input related-pair-search"
                     id="fundamental-related-pair-search"
                     type="search"
-                    placeholder="Search by pair or market type..."
+                    placeholder="Search by pair or category..."
                     autocomplete="off"
                     aria-controls="fundamental-related-pair-list"
                 >

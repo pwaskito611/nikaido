@@ -36,14 +36,19 @@ class InitiateMarketTypeBacktestAction
     {
         $this->ensureAsynchronousQueue();
 
-        $marketType = $this->marketTypes->findOrFail((int) $validated['market_type_id']);
+        $marketTypeId = $validated['market_type_id'] === 'all'
+            ? null
+            : (int) $validated['market_type_id'];
+        $marketTypeName = $marketTypeId === null
+            ? 'All Categories'
+            : $this->marketTypes->findOrFail($marketTypeId)->name;
         $timeframe = $this->timeframes->findOrFail((int) $validated['timeframe_type_id']);
         $configuration = $this->configurationForRun($validated, $timeframe->name);
         $excludedPairIds = array_map('intval', $validated['excluded_pair_ids'] ?? []);
 
         $run = $this->createRunWithEligiblePairs(
-            $marketType->id,
-            $marketType->name,
+            $marketTypeId,
+            $marketTypeName,
             $configuration,
             $excludedPairIds,
         );
@@ -80,7 +85,7 @@ class InitiateMarketTypeBacktestAction
      * @param  list<int>  $excludedPairIds
      */
     private function createRunWithEligiblePairs(
-        int $marketTypeId,
+        ?int $marketTypeId,
         string $marketTypeName,
         array $configuration,
         array $excludedPairIds,
@@ -112,7 +117,7 @@ class InitiateMarketTypeBacktestAction
      */
     private function createEligiblePairRuns(
         int $runId,
-        int $marketTypeId,
+        ?int $marketTypeId,
         array $configuration,
         array $excludedPairIds,
     ): int {

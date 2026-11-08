@@ -44,7 +44,7 @@
             @else
                 modeled components: {{ $modeledCostLabels }}. Other fees are not modeled.
             @endif
-            No costs are inferred from the instrument or market type.
+            No costs are inferred from the instrument or category.
         </p>
     @endif
     <div class="metric-grid">

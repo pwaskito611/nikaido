@@ -62,7 +62,7 @@ requires `status = active`.
 
 | Model/table | Schema and behavior |
 |---|---|
-| [`MarketTypeBacktestRun`](../../laravel/app/Feature/Backtest/Model/MarketTypeBacktestRun.php) / `market_type_backtest_run` | `id`, `market_type_id`, `market_type_name` string(50), `configuration` JSON, `total_pairs` unsigned integer default 0, `status` string(32), nullable `started_at`/`completed_at`, and Laravel timestamps. `configuration` is cast to array, `total_pairs` to integer, and times to datetime. Has many pair runs by `run_id`. The `market_type_id` is not a foreign key. |
+| [`MarketTypeBacktestRun`](../../laravel/app/Feature/Backtest/Model/MarketTypeBacktestRun.php) / `market_type_backtest_run` | `id`, nullable `market_type_id`, `market_type_name` string(50), `configuration` JSON, `total_pairs` unsigned integer default 0, `status` string(32), nullable `started_at`/`completed_at`, and Laravel timestamps. `configuration` is cast to array, `total_pairs` to integer, and times to datetime. Has many pair runs by `run_id`. A null `market_type_id` denotes an All Categories run; the ID is not a foreign key. |
 | [`MarketTypeBacktestPairRun`](../../laravel/app/Feature/Backtest/Model/MarketTypeBacktestPairRun.php) / `market_type_backtest_pair_run` | `id`, `run_id`, `pair_id`, `pair_name` string(32), `status` string(32), nullable JSON `result`, nullable text `failure_message`, nullable `started_at`/`completed_at`, and Laravel timestamps. `result` is cast to array and times to datetime. Unique on `(run_id, pair_id)`; indexes cover `run_id`, `(run_id, id)`, and `status`. Belongs to a parent run by `run_id`. |
 
 The pair-run `run_id` is the market-data-related schema's explicit foreign

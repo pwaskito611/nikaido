@@ -15,6 +15,8 @@ class BacktestAnalysisOptionsTest extends TestCase
     {
         $options = BacktestAnalysisOptions::fromValidatedQuery([
             'stress_x' => '0.5',
+            'spread_addition_pips' => '1.25',
+            'synthetic_spread' => '1',
             'monte_carlo' => '1',
             'simulation_count' => '20',
             'trades_per_simulation' => '2',
@@ -26,6 +28,8 @@ class BacktestAnalysisOptionsTest extends TestCase
         ], 3, 2);
 
         $this->assertTrue($options->stressParameter->contains(0.5));
+        $this->assertTrue($options->spreadAdditionPips->contains(1.25));
+        $this->assertTrue($options->syntheticSpread);
         $this->assertTrue($options->monteCarloConfig->exists(
             static fn (MonteCarloSimulationConfig $config): bool => $config->simulationCount === 20
                 && $config->tradesPerSimulation === 2
@@ -40,6 +44,8 @@ class BacktestAnalysisOptionsTest extends TestCase
         $options = BacktestAnalysisOptions::fromValidatedQuery([], null, 1);
 
         $this->assertTrue($options->stressParameter->isNone());
+        $this->assertTrue($options->spreadAdditionPips->isNone());
+        $this->assertFalse($options->syntheticSpread);
         $this->assertTrue($options->monteCarloConfig->isNone());
         $this->assertTrue($options->clusterCount->isNone());
     }
@@ -59,5 +65,19 @@ class BacktestAnalysisOptionsTest extends TestCase
             'monte_carlo' => '1',
             'simulation_count' => 10,
         ], null, 1);
+    }
+
+    public function test_synthetic_spread_requires_a_spread_addition(): void
+    {
+        $this->expectException(UnexpectedValueException::class);
+
+        BacktestAnalysisOptions::fromValidatedQuery(['synthetic_spread' => '1'], null, 1);
+    }
+
+    public function test_synthetic_spread_requires_an_addition_value(): void
+    {
+        $this->expectException(UnexpectedValueException::class);
+
+        BacktestAnalysisOptions::fromValidatedQuery(['synthetic_spread' => '1'], null, 1);
     }
 }

@@ -9,6 +9,7 @@ use App\Feature\Evaluation\Action\PrepareBacktestEvaluationPageAction;
 use App\Feature\Evaluation\Process\BacktestClusterAnalysisProcess;
 use App\Feature\Evaluation\Process\FluctuationStressTestProcess;
 use App\Feature\Evaluation\Process\MonteCarloSimulationProcess;
+use App\Feature\Evaluation\Process\SpreadStressTestProcess;
 use App\Feature\Evaluation\Request\BacktestResultsRequest;
 use Illuminate\Support\Facades\Validator;
 use Tests\TestCase;
@@ -21,8 +22,12 @@ class PrepareBacktestEvaluationPageActionTest extends TestCase
             new FluctuationStressTestProcess,
             new MonteCarloSimulationProcess,
             new BacktestClusterAnalysisProcess,
+            new SpreadStressTestProcess,
         ));
-        $request = BacktestResultsRequest::create('/workbench/tests/results?page=2', 'GET');
+        $request = BacktestResultsRequest::create(
+            '/workbench/tests/results?page=2&spread_addition_pips=1&synthetic_spread=1',
+            'GET',
+        );
         $request->setValidator(Validator::make($request->all(), $request->rules()));
 
         $page = $action->execute(
@@ -38,6 +43,7 @@ class PrepareBacktestEvaluationPageActionTest extends TestCase
         $this->assertCount(2, $page['rejectedOrders']);
         $this->assertSame(1, $page['engineRejectedOrderCount']);
         $this->assertSame(1, $page['sharedRejectedOrderCount']);
+        $this->assertTrue($page['spreadStressTest']['synthetic']);
         $this->assertSame('insufficient_shared_initial_margin', $page['rejectedOrders'][0]['reason']);
         $this->assertSame('below_minimum_quantity', $page['rejectedOrders'][1]['reason']);
         $this->assertCount(1, $page['orders']);
@@ -47,6 +53,7 @@ class PrepareBacktestEvaluationPageActionTest extends TestCase
         $this->assertSame('commission', $page['modeledCostLabels']);
         $this->assertSame(2, $page['decisions']->currentPage());
         $this->assertSame(60, $page['decisions']->total());
+        $this->assertSame(9, $page['evaluatedCandleCount']);
         $this->assertCount(10, $page['decisions']->items());
         $this->assertSame('/workbench/tests/results', $page['analysisAction']);
         $this->assertSame('Test results', $page['resultsTitle']);
@@ -58,7 +65,9 @@ class PrepareBacktestEvaluationPageActionTest extends TestCase
             ->view('workbench.tests.results', $pageForView)
             ->assertSee('Rejected orders')
             ->assertSee('insufficient shared initial margin')
-            ->assertSee('below minimum quantity');
+            ->assertSee('below minimum quantity')
+            ->assertSee('Spread Stress Test')
+            ->assertSee('synthetic mode enabled');
     }
 
     /**
@@ -76,7 +85,7 @@ class PrepareBacktestEvaluationPageActionTest extends TestCase
             'results' => array_map(
                 static fn (int $index): array => [
                     'candle' => [
-                        'price_date' => sprintf('2026-10-12 10:%02d:00', $index),
+                        'price_date' => sprintf('2026-10-12 10:%02d:00', intdiv($index, 7)),
                     ],
                     'signal' => $index === 59 ? 'long' : 'none',
                     'quantity' => $index === 59 ? 1.0 : null,

@@ -98,6 +98,8 @@ class BacktestResultsRequestTest extends TestCase
         return [
             'negative stress parameter' => ['stress_x', '-0.1'],
             'non-numeric stress parameter' => ['stress_x', 'invalid'],
+            'negative spread addition' => ['spread_addition_pips', '-0.1'],
+            'non-numeric spread addition' => ['spread_addition_pips', 'wide'],
             'page must be a positive integer' => ['page', '0'],
             'page must be an integer' => ['page', '1.5'],
             'simulation count lower boundary' => ['simulation_count', '0'],

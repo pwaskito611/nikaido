@@ -12,6 +12,7 @@ use App\Feature\Evaluation\Data\Analysis\BacktestAnalysisOptions;
 use App\Feature\Evaluation\Process\BacktestClusterAnalysisProcess;
 use App\Feature\Evaluation\Process\FluctuationStressTestProcess;
 use App\Feature\Evaluation\Process\MonteCarloSimulationProcess;
+use App\Feature\Evaluation\Process\SpreadStressTestProcess;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -23,6 +24,7 @@ class AnalyzeBacktestResultsActionTest extends TestCase
             new FluctuationStressTestProcess,
             new MonteCarloSimulationProcess,
             new BacktestClusterAnalysisProcess,
+            new SpreadStressTestProcess,
         );
 
         $analysis = $action->execute(
@@ -49,6 +51,7 @@ class AnalyzeBacktestResultsActionTest extends TestCase
             new FluctuationStressTestProcess,
             new MonteCarloSimulationProcess,
             new BacktestClusterAnalysisProcess,
+            new SpreadStressTestProcess,
         );
 
         $this->expectException(ValidationException::class);
@@ -65,12 +68,54 @@ class AnalyzeBacktestResultsActionTest extends TestCase
         );
     }
 
+    public function test_it_runs_spread_stress_when_spread_options_are_requested(): void
+    {
+        $action = new AnalyzeBacktestResultsAction(
+            new FluctuationStressTestProcess,
+            new MonteCarloSimulationProcess,
+            new BacktestClusterAnalysisProcess,
+            new SpreadStressTestProcess,
+        );
+
+        $analysis = $action->execute(
+            BacktestAnalysisInput::fromPersistedResult($this->backtest()),
+            BacktestAnalysisOptions::fromValidatedQuery([
+                'spread_addition_pips' => '1.0',
+                'synthetic_spread' => '1',
+            ], null, 1),
+        );
+
+        $this->assertTrue($analysis->spreadStressTest->isSome());
+        $this->assertSame(1.0, $analysis->spreadStressTest->getOrElseThrow(new \LogicException)->additionPips);
+    }
+
+    public function test_it_returns_a_validation_error_when_spread_data_is_missing_and_synthetic_mode_is_off(): void
+    {
+        $action = new AnalyzeBacktestResultsAction(
+            new FluctuationStressTestProcess,
+            new MonteCarloSimulationProcess,
+            new BacktestClusterAnalysisProcess,
+            new SpreadStressTestProcess,
+        );
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('Bid/ask spread observations are unavailable');
+
+        $action->execute(
+            BacktestAnalysisInput::fromPersistedResult($this->backtest()),
+            BacktestAnalysisOptions::fromValidatedQuery([
+                'spread_addition_pips' => '1.0',
+            ], null, 1),
+        );
+    }
+
     public function test_it_includes_realized_partial_exit_fills_in_pnl_and_capital_movement(): void
     {
         $action = new AnalyzeBacktestResultsAction(
             new FluctuationStressTestProcess,
             new MonteCarloSimulationProcess,
             new BacktestClusterAnalysisProcess,
+            new SpreadStressTestProcess,
         );
         $backtest = $this->backtest();
         $backtest['order_history'] = [[
@@ -104,6 +149,7 @@ class AnalyzeBacktestResultsActionTest extends TestCase
             new FluctuationStressTestProcess,
             new MonteCarloSimulationProcess,
             new BacktestClusterAnalysisProcess,
+            new SpreadStressTestProcess,
         );
         $backtest = $this->backtest();
         $backtest['order_history'] = [[
@@ -137,6 +183,7 @@ class AnalyzeBacktestResultsActionTest extends TestCase
             new FluctuationStressTestProcess,
             new MonteCarloSimulationProcess,
             new BacktestClusterAnalysisProcess,
+            new SpreadStressTestProcess,
         );
         $backtest = $this->backtest();
         $backtest['initial_capital'] = 1000.0;

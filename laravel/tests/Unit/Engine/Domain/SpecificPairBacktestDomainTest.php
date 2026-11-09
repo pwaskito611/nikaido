@@ -85,6 +85,14 @@ class SpecificPairBacktestDomainTest extends TestCase
             static fn ($event): float => $event->strategyEvent->current->mid,
             $events,
         ));
+        $this->assertTrue($events[0]->strategyEvent->currentBar->isNewOpened);
+        $this->assertFalse($events[1]->strategyEvent->currentBar->isNewOpened);
+        $this->assertSame(100.0, $events[0]->strategyEvent->currentBar->open);
+        $this->assertSame(100.0, $events[0]->strategyEvent->currentBar->high);
+        $this->assertSame(100.0, $events[0]->strategyEvent->currentBar->low);
+        $this->assertSame(100.0, $events[1]->strategyEvent->currentBar->high);
+        $this->assertSame(90.0, $events[1]->strategyEvent->currentBar->low);
+        $this->assertSame(110.0, $events[5]->strategyEvent->currentBar->high);
         $this->assertEqualsWithDelta(1.0, $events[3]->strategyEvent->current->ask - $events[3]->strategyEvent->current->bid, 0.000001);
         $this->assertEqualsWithDelta(100.0, array_sum(array_map(
             static fn ($event): float => $event->strategyEvent->current->volume ?? 0.0,

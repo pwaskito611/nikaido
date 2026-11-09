@@ -41,16 +41,20 @@ final readonly class BacktestAnalysisInput
         if (! is_array($orders) || ! array_is_list($orders)) {
             throw new UnexpectedValueException('Backtest analysis requires an order-history list.');
         }
+        $pair = $result['pair'] ?? null;
+        if ($pair !== null && ! is_string($pair)) {
+            throw new UnexpectedValueException('Backtest analysis pair must be a string when present.');
+        }
 
         return new self(
             initialCapital: (float) $initialCapital,
             decisions: Vec::fromArray($decisions)->map(
-                static function (mixed $decision): BacktestAnalysisDecision {
+                static function (mixed $decision) use ($pair): BacktestAnalysisDecision {
                     if (! is_array($decision)) {
                         throw new UnexpectedValueException('Every backtest decision must be a record.');
                     }
 
-                    return BacktestAnalysisDecision::fromArray($decision);
+                    return BacktestAnalysisDecision::fromArray($decision, $pair);
                 },
             ),
             orders: Vec::fromArray($orders)->map(

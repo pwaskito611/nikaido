@@ -95,6 +95,13 @@ ordinary backtest profit-factor summary, which returns positive infinity for
 gains with no losses and null when there are no closed trades or neither gains
 nor losses.
 
+The separate spread stress test adds a fixed width in pips to recorded spreads
+and shows added entry/exit cost, entry and running-position spread ranges, and
+whether the widened adverse quote reaches a stop-loss. Synthetic mode treats a
+missing baseline spread as zero so the selected addition can be evaluated
+without bid/ask history. It is a deterministic sensitivity scenario, not a
+forecast of future spreads or liquidity.
+
 ## Cluster and Monte Carlo analyses
 
 Cluster analysis reports results for chronological segments of the decision

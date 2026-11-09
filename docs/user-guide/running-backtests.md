@@ -108,6 +108,9 @@ On a completed result, the analysis form can optionally calculate:
 - **Fluctuation stress test**: uses the stored favorable/adverse excursion
   information and a selected stress parameter to recalculate closed-trade
   outcomes; this is a scenario, not an alternate historical execution.
+- **Spread stress test**: adds a fixed width to observed bid/ask spreads and
+   reports incremental entry/exit cost and stop-loss reachability. Synthetic
+   mode can be used when the backtest has no bid/ask observations.
 - **Monte Carlo**: resamples the historical closed-trade P&L sequence using
   `shuffle` (without replacement) or `bootstrap` (with replacement). It accepts
   a simulation count (1–10,000), optional trades per simulation (1–10,000),

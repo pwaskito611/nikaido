@@ -10,6 +10,7 @@ use App\Feature\Evaluation\Data\Analysis\BacktestAnalysisOrder;
 use App\Feature\Evaluation\Data\BacktestResultsAnalysis;
 use App\Feature\Evaluation\Data\FluctuationStressTestResult;
 use App\Feature\Evaluation\Data\MonteCarloSimulationResult;
+use App\Feature\Evaluation\Data\SpreadStressTestResult;
 use App\Feature\Evaluation\Request\BacktestResultsRequest;
 use Exact\Collection\Map;
 use Exact\Collection\Vec;
@@ -67,6 +68,7 @@ class PrepareBacktestEvaluationPageAction
 
         return [
             'backtest' => $result,
+            'evaluatedCandleCount' => $this->evaluatedCandleCount($result),
             'executionConfig' => $result['execution_config'] ?? null,
             'tradeCostConfig' => $tradeCostConfiguration,
             'openedOrderCount' => $orderHistory
@@ -105,6 +107,9 @@ class PrepareBacktestEvaluationPageAction
             'medianDrawdownPercent' => $analysis->medianDrawdownPercent,
             'stressTest' => $analysis->stressTest->map(
                 static fn (FluctuationStressTestResult $stressTest): array => $stressTest->toArray(),
+            )->getOrNull(),
+            'spreadStressTest' => $analysis->spreadStressTest->map(
+                static fn (SpreadStressTestResult $spreadStressTest): array => $spreadStressTest->toArray(),
             )->getOrNull(),
             'monteCarlo' => $analysis->monteCarlo->map(
                 static fn (MonteCarloSimulationResult $monteCarlo): array => $monteCarlo->toArray(),
@@ -192,6 +197,31 @@ class PrepareBacktestEvaluationPageAction
         ]);
 
         return $rejectedOrders;
+    }
+
+    /**
+     * @param  array<string, mixed>  $result
+     */
+    private function evaluatedCandleCount(array $result): int
+    {
+        $evaluatedCandles = [];
+        foreach ($result['results'] ?? [] as $index => $decision) {
+            $candle = is_array($decision) ? ($decision['candle'] ?? null) : null;
+            $timestamp = is_array($candle) ? ($candle['price_date'] ?? null) : null;
+            if ($timestamp instanceof \DateTimeInterface) {
+                $timestamp = $timestamp->format('Y-m-d H:i:s.u');
+            }
+
+            $pair = is_array($decision) && is_string($decision['pair'] ?? null)
+                ? $decision['pair']
+                : (is_string($result['pair'] ?? null) ? $result['pair'] : '');
+            $candleKey = is_string($timestamp)
+                ? $timestamp
+                : 'decision-'.$index;
+            $evaluatedCandles[$pair."\0".$candleKey] = true;
+        }
+
+        return count($evaluatedCandles);
     }
 
     private function paginateDecisions(

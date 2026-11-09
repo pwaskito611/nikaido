@@ -18,6 +18,8 @@ class BacktestResultsRequest extends FormRequest
     {
         $rules = [
             'stress_x' => ['sometimes', 'required', 'numeric', 'gte:0'],
+            'spread_addition_pips' => ['sometimes', 'required', 'numeric', 'gte:0'],
+            'synthetic_spread' => ['sometimes', 'boolean'],
             'page' => ['nullable', 'integer', 'min:1'],
         ];
 

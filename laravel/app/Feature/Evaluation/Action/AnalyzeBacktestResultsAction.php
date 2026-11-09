@@ -12,9 +12,11 @@ use App\Feature\Evaluation\Data\BacktestResultsAnalysis;
 use App\Feature\Evaluation\Data\FluctuationStressTestResult;
 use App\Feature\Evaluation\Data\MonteCarloSimulationResult;
 use App\Feature\Evaluation\Data\MonteCarloTrade;
+use App\Feature\Evaluation\Data\SpreadStressTestResult;
 use App\Feature\Evaluation\Process\BacktestClusterAnalysisProcess;
 use App\Feature\Evaluation\Process\FluctuationStressTestProcess;
 use App\Feature\Evaluation\Process\MonteCarloSimulationProcess;
+use App\Feature\Evaluation\Process\SpreadStressTestProcess;
 use Exact\Collection\Vec;
 use Exact\Query\Query;
 use Illuminate\Validation\ValidationException;
@@ -25,6 +27,7 @@ class AnalyzeBacktestResultsAction
         private readonly FluctuationStressTestProcess $runStressTest,
         private readonly MonteCarloSimulationProcess $runMonteCarlo,
         private readonly BacktestClusterAnalysisProcess $analyzeCluster,
+        private readonly SpreadStressTestProcess $runSpreadStress,
     ) {}
 
     public function execute(
@@ -42,6 +45,21 @@ class AnalyzeBacktestResultsAction
         );
         $monteCarlo = $options->monteCarloConfig->map(
             fn (MonteCarloSimulationConfig $config): MonteCarloSimulationResult => $this->runMonteCarloAnalysis($input->orders, $config),
+        );
+        $spreadStressTest = $options->spreadAdditionPips->map(
+            function (float $additionPips) use ($input, $options): SpreadStressTestResult {
+                try {
+                    return $this->runSpreadStress->execute(
+                        $input,
+                        $additionPips,
+                        $options->syntheticSpread,
+                    );
+                } catch (\UnexpectedValueException $exception) {
+                    throw ValidationException::withMessages([
+                        'spread_addition_pips' => $exception->getMessage(),
+                    ]);
+                }
+            },
         );
         $cluster = $this->analyzeCluster->execute($input, $options);
         $performanceMetrics = $this->performanceMetrics($input);
@@ -62,6 +80,7 @@ class AnalyzeBacktestResultsAction
             medianDrawdownPercent: $performanceMetrics['medianDrawdownPercent'],
             stressTest: $stressTest,
             monteCarlo: $monteCarlo,
+            spreadStressTest: $spreadStressTest,
         );
     }
 

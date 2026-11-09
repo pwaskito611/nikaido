@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Platform\Console;
 
+use Illuminate\Contracts\Queue\ClearableQueue;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 
@@ -12,6 +15,12 @@ class NikaidoProcessManager
     private const PROCESSES = [
         'server' => ['serve'],
         'worker' => ['nikaido:worker-supervisor'],
+    ];
+
+    private const QUEUE_WORKER_COMMANDS = [
+        'nikaido:worker-supervisor',
+        'queue:work',
+        'queue:listen',
     ];
 
     public function startServer(string $host, int $port): int
@@ -95,17 +104,28 @@ class NikaidoProcessManager
     }
 
     /**
-     * @return array{server: bool, worker: bool}
+     * @return array{server: bool, worker: bool, deleted_jobs: int}
      */
     public function stopAll(): array
     {
-        $stopped = [];
+        $stopped = ['server' => false, 'worker' => false];
         $errors = [];
-        foreach (['worker', 'server'] as $name) {
+        try {
+            $stopped['server'] = $this->stop('server');
+        } catch (RuntimeException $exception) {
+            $errors[] = $exception->getMessage();
+        }
+        try {
+            $stopped['worker'] = $this->stopQueueWorkers();
+        } catch (RuntimeException $exception) {
+            $errors[] = $exception->getMessage();
+        }
+
+        $deletedJobs = 0;
+        if ($errors === []) {
             try {
-                $stopped[$name] = $this->stop($name);
+                $deletedJobs = $this->clearQueuedJobs();
             } catch (RuntimeException $exception) {
-                $stopped[$name] = false;
                 $errors[] = $exception->getMessage();
             }
         }
@@ -114,7 +134,55 @@ class NikaidoProcessManager
             throw new RuntimeException(implode(' ', $errors));
         }
 
-        return $stopped;
+        return [...$stopped, 'deleted_jobs' => $deletedJobs];
+    }
+
+    public function clearQueuedJobs(): int
+    {
+        $connectionName = (string) config('queue.default');
+        $connectionConfig = (array) config("queue.connections.{$connectionName}", []);
+        $driver = $connectionConfig['driver'] ?? null;
+        if (in_array($driver, ['sync', 'null'], true)) {
+            return 0;
+        }
+
+        $queue = app('queue')->connection($connectionName);
+        if (! $queue instanceof ClearableQueue) {
+            throw new RuntimeException("The configured [{$connectionName}] queue does not support clearing pending jobs.");
+        }
+
+        if ($driver === 'database') {
+            $databaseConnection = $connectionConfig['connection'] ?? config('database.default');
+            $table = $connectionConfig['table'] ?? 'jobs';
+            $queueNames = DB::connection($databaseConnection)
+                ->table($table)
+                ->distinct()
+                ->pluck('queue');
+            $deletedJobs = 0;
+            foreach ($queueNames as $queueName) {
+                $deletedJobs += $queue->clear((string) $queueName);
+            }
+            $this->cancelPendingBatches();
+
+            return $deletedJobs;
+        }
+
+        return $queue->clear((string) ($connectionConfig['queue'] ?? 'default'));
+    }
+
+    private function cancelPendingBatches(): void
+    {
+        $batchConnection = (string) config('queue.batching.database', config('database.default'));
+        $batchTable = (string) config('queue.batching.table', 'job_batches');
+        if (! Schema::connection($batchConnection)->hasTable($batchTable)) {
+            return;
+        }
+
+        DB::connection($batchConnection)
+            ->table($batchTable)
+            ->whereNull('cancelled_at')
+            ->whereNull('finished_at')
+            ->update(['cancelled_at' => now()->timestamp]);
     }
 
     private function start(string $name, array $arguments): int
@@ -193,6 +261,121 @@ class NikaidoProcessManager
         }
 
         throw new RuntimeException("The Nikaido {$name} (PID {$pid}) did not stop after receiving a force-stop signal.");
+    }
+
+    private function stopQueueWorkers(): bool
+    {
+        $stoppedAny = $this->queueWorkerProcessIds() !== [];
+        $signaled = [];
+
+        for ($attempt = 0; $attempt < 50; $attempt++) {
+            $processIds = $this->queueWorkerProcessIds();
+            if ($processIds === []) {
+                $this->removePidFile('worker');
+
+                return $stoppedAny;
+            }
+
+            foreach ($processIds as $pid) {
+                $stoppedAny = true;
+                if (isset($signaled[$pid])) {
+                    continue;
+                }
+                if (! posix_kill($pid, SIGTERM) && $this->isQueueWorkerProcess($pid)) {
+                    throw new RuntimeException("Unable to send a stop signal to queue worker (PID {$pid}).");
+                }
+                $signaled[$pid] = true;
+            }
+
+            usleep(100_000);
+        }
+
+        $remainingProcessIds = $this->queueWorkerProcessIds();
+        foreach ($remainingProcessIds as $pid) {
+            if (! posix_kill($pid, SIGKILL) && $this->isQueueWorkerProcess($pid)) {
+                throw new RuntimeException("Unable to force-stop queue worker (PID {$pid}).");
+            }
+        }
+
+        for ($attempt = 0; $attempt < 10; $attempt++) {
+            if ($this->queueWorkerProcessIds() === []) {
+                $this->removePidFile('worker');
+
+                return $stoppedAny;
+            }
+            usleep(100_000);
+        }
+
+        $remainingPid = $this->queueWorkerProcessIds()[0] ?? 0;
+
+        throw new RuntimeException("Queue worker (PID {$remainingPid}) did not stop after receiving a force-stop signal.");
+    }
+
+    /** @return list<int> */
+    private function queueWorkerProcessIds(): array
+    {
+        $processIds = [];
+        foreach (glob('/proc/[0-9]*/cmdline') ?: [] as $commandLinePath) {
+            $pid = (int) basename(dirname($commandLinePath));
+            if ($this->isQueueWorkerProcess($pid)) {
+                $processIds[] = $pid;
+            }
+        }
+
+        sort($processIds, SORT_NUMERIC);
+
+        return $processIds;
+    }
+
+    private function isQueueWorkerProcess(int $pid): bool
+    {
+        if ($pid <= 1 || @fileowner("/proc/{$pid}") !== posix_geteuid()) {
+            return false;
+        }
+
+        $commandLine = @file_get_contents("/proc/{$pid}/cmdline");
+        if (! is_string($commandLine) || $commandLine === '') {
+            return false;
+        }
+        $arguments = array_values(array_filter(explode("\0", $commandLine)));
+        if (! $this->isProjectArtisanProcess($pid, $arguments)) {
+            return false;
+        }
+
+        foreach (self::QUEUE_WORKER_COMMANDS as $command) {
+            if (in_array($command, $arguments, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param list<string> $arguments */
+    private function isProjectArtisanProcess(int $pid, array $arguments): bool
+    {
+        $workingDirectory = @readlink("/proc/{$pid}/cwd");
+        if (! is_string($workingDirectory)) {
+            return false;
+        }
+        $artisanPaths = array_filter([
+            realpath($this->artisanPath()),
+            realpath(base_path('laravel/artisan')),
+        ]);
+
+        foreach ($arguments as $argument) {
+            if (basename($argument) !== 'artisan') {
+                continue;
+            }
+            $path = str_starts_with($argument, '/')
+                ? realpath($argument)
+                : realpath($workingDirectory.'/'.$argument);
+            if ($path !== false && in_array($path, $artisanPaths, true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function isManagedProcess(int $pid, string $name): bool

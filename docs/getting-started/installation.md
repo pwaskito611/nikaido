@@ -103,6 +103,11 @@ Workbench. Stop both managed processes with:
 php artisan nikaido:stop
 ```
 
+`nikaido:stop` also stops direct `queue:work` and `queue:listen` processes for
+this project, then deletes pending/reserved jobs from the configured queue and
+marks unfinished database-backed batches cancelled. This does not delete
+`failed_jobs` history. Pending jobs cannot be recovered after this command.
+
 ## Installation checklist
 
 - `composer create-project pandu/nikaido` completes without PHP platform or

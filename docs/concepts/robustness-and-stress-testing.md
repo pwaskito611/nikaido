@@ -8,6 +8,7 @@ or proof of live-market robustness.
 | Analysis | What it changes or partitions | New strategy run? |
 |---|---|---|
 | Fluctuation stress | Adjusts selected closed-trade exits using a scalar multiple of recorded excursion. | No |
+| Spread stress | Adds a fixed spread width to recorded entry/running quotes and evaluates costs and stop reachability. | No |
 | Chronological clusters | Partitions decision history into contiguous time-ordered groups. | No |
 | Monte Carlo shuffle | Reorders the same closed-trade outcomes. | No |
 | Monte Carlo bootstrap | Resamples closed-trade outcomes with replacement. | No |

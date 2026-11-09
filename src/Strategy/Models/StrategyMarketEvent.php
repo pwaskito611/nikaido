@@ -8,11 +8,15 @@ use Exact\Collection\Vec;
 
 final readonly class StrategyMarketEvent
 {
+    public IntrabarPricePoint $current;
+
     /**
      * @param  Vec<object>  $previousCandles
      */
     public function __construct(
         public Vec $previousCandles,
-        public IntrabarPricePoint $current,
-    ) {}
+        public IntrabarPricePoint $currentBar,
+    ) {
+        $this->current = $currentBar;
+    }
 }

@@ -698,6 +698,12 @@ class WorkbenchFeatureTest extends TestCase
             ->assertSee('NEAREST TO TP')
             ->assertSee('Capital movement');
 
+        $this->get('/workbench/tests/results?spread_addition_pips=1')
+            ->assertOk()
+            ->assertSee('Spread Stress Test')
+            ->assertSee('SPREAD DATA COVERAGE')
+            ->assertSee('ADDED ENTRY COST');
+
         $this->get('/workbench/tests/results?clusters=2&cluster=1')
             ->assertOk()
             ->assertSee('Cluster 1 analysis')

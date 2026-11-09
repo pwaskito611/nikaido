@@ -14,7 +14,7 @@ For PHP, frontend, database-driver, and environment setup requirements, see
 | Command | Arguments and options | Effect |
 |---|---|---|
 | `php artisan nikaido:start` | `--host=127.0.0.1`, `--port=8000` | Starts Laravel's development server and a supervised queue worker. |
-| `php artisan nikaido:stop` | None | Stops the managed worker and server, if running. |
+| `php artisan nikaido:stop` | None | Stops this project's queue workers and managed server, then clears pending jobs from the configured queue connection. |
 
 `--host` must not be empty. `--port` must parse as an integer from 1 through
 65535. The host is passed to Laravel's development server without further
@@ -27,7 +27,18 @@ extension. The manager records PIDs and writes logs to
 `laravel/storage/logs/nikaido-worker.log`.
 Startup errors are reported by the command; if starting either process fails,
 the manager attempts to stop any process it started during that invocation.
-Stopping sends `SIGTERM` first and can escalate to `SIGKILL` if necessary.
+Stopping finds this project's `queue:work`, `queue:listen`, and Nikaido worker
+supervisor processes under the current OS user. It sends `SIGTERM`, waits up to
+five seconds, then sends `SIGKILL` to remaining workers. It stops the managed
+server before clearing queued work. These are development process helpers, not
+a production process supervisor.
+
+`nikaido:stop` is destructive: it removes pending and reserved jobs from the
+configured queue. For a database queue, it clears every queue name in the
+configured jobs table and marks unfinished job batches cancelled. Other
+clearable drivers clear their configured queue name. The `failed_jobs` history
+is preserved. A queue driver that does not support clearing causes the command
+to report an error after workers and the managed server have been stopped.
 These are development process helpers, not a production process supervisor.
 
 The supervisor runs `php artisan queue:work --tries=1 --timeout=0` and restarts

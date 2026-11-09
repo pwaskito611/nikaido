@@ -12,7 +12,7 @@ class NikaidoStopCommand extends Command
 {
     protected $signature = 'nikaido:stop';
 
-    protected $description = 'Stop the Nikaido development server and queue worker';
+    protected $description = 'Stop Nikaido servers and queue workers, then cancel pending jobs';
 
     public function handle(NikaidoProcessManager $processes): int
     {
@@ -24,11 +24,9 @@ class NikaidoStopCommand extends Command
             return self::FAILURE;
         }
 
-        foreach (['server' => 'Server', 'worker' => 'Queue worker'] as $name => $label) {
-            $this->line($stopped[$name]
-                ? "{$label} stopped."
-                : "{$label} was not running.");
-        }
+        $this->line($stopped['server'] ? 'Server stopped.' : 'Server was not running.');
+        $this->line($stopped['worker'] ? 'Queue workers stopped.' : 'No project queue workers were running.');
+        $this->info("Cancelled {$stopped['deleted_jobs']} pending queued job(s). Failed-job history was preserved.");
 
         return self::SUCCESS;
     }

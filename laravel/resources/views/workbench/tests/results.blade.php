@@ -48,7 +48,7 @@
         </p>
     @endif
     <div class="metric-grid">
-        <div class="metric-card"><span class="eyebrow">CANDLES EVALUATED</span><strong>{{ count($backtest['results']) }}</strong><span class="metric-note">strategy decisions returned</span></div>
+        <div class="metric-card"><span class="eyebrow">CANDLES EVALUATED</span><strong>{{ $evaluatedCandleCount }}</strong><span class="metric-note">unique candles evaluated across intrabar phases</span></div>
         <div class="metric-card"><span class="eyebrow">ORDERS OPENED</span><strong>{{ $openedOrderCount }}</strong><span class="metric-note">excludes entries rejected for insufficient shared risk capital</span></div>
         <div class="metric-card"><span class="eyebrow">REJECTED ORDERS</span><strong>{{ count($rejectedOrders) }}</strong><span class="metric-note">{{ $engineRejectedOrderCount }} engine | {{ $sharedRejectedOrderCount }} shared capital</span></div>
         <div class="metric-card"><span class="eyebrow">CLOSED ORDERS</span><strong>{{ $closedOrderCount }}</strong><span class="metric-note">closed by SL, TP, or strategy</span></div>
@@ -199,6 +199,63 @@
                             <td class="mono">{{ $formatMetric($baselineValue) }}</td>
                             <td class="mono">{{ $formatMetric($scenarioValue) }}</td>
                             <td class="mono">{{ $changeValue === null ? '—' : ($changeValue > 0 ? '+' : '').$formatMetric($changeValue) }}</td>
+                        </tr>
+                    @endforeach
+                    </tbody>
+                </table>
+            </div>
+        @endif
+    </section>
+    <section class="data-panel results-panel">
+        <div class="panel-top"><div><span class="eyebrow">EXECUTION SENSITIVITY ANALYSIS</span><h2>Spread Stress Test</h2></div><span class="record-count">FULL BASELINE</span></div>
+        <form method="GET" action="{{ $analysisAction }}" style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;padding:0 20px 20px">
+            @if ($clusterCount !== null)
+                <input type="hidden" name="clusters" value="{{ $clusterCount }}">
+                <input type="hidden" name="cluster" value="{{ $selectedCluster }}">
+            @endif
+            <label>Additional spread (pips)
+                <input name="spread_addition_pips" type="number" min="0" step="0.1" value="{{ request('spread_addition_pips', '1.0') }}" required>
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;padding-bottom:8px">
+                <input type="checkbox" name="synthetic_spread" value="1" @checked(request()->boolean('synthetic_spread'))>
+                Use synthetic spread when bid/ask data is unavailable
+            </label>
+            <button class="button button-primary" type="submit">Run spread test</button>
+        </form>
+        @error('spread_addition_pips')
+            <p style="padding:0 20px 12px;color:#a33">{{ $message }}</p>
+        @enderror
+        <p style="padding:0 20px 18px;color:#718076;font-size:12px">
+            The additional spread is added to the observed spread, or used as a synthetic spread when quotes are unavailable. It is split evenly: bid decreases and ask increases by half the added width. Entry and exit costs use actual filled quantities. The report shows observed entry/minimum/maximum spread and whether the widened adverse quote reaches the stop-loss. Baseline trades are not rerun.
+        </p>
+        @if ($spreadStressTest !== null)
+            <div class="metric-grid" style="padding:0 20px 20px;margin:0">
+                <div class="metric-card"><span class="eyebrow">ADDED SPREAD</span><strong>{{ number_format($spreadStressTest['addition_pips'], 1) }} pips</strong><span class="metric-note">{{ $spreadStressTest['synthetic'] ? 'synthetic mode enabled' : 'additional width on observed quotes' }}</span></div>
+                <div class="metric-card"><span class="eyebrow">SPREAD DATA COVERAGE</span><strong>{{ $spreadStressTest['trades_with_observed_spread'] }} / {{ count($spreadStressTest['trades']) }}</strong><span class="metric-note">trades with observed quotes / evaluated</span></div>
+                <div class="metric-card"><span class="eyebrow">ADDED ENTRY COST</span><strong>{{ number_format($spreadStressTest['additional_entry_cost'], 2) }}</strong></div>
+                <div class="metric-card"><span class="eyebrow">ADDED EXIT COST</span><strong>{{ number_format($spreadStressTest['additional_exit_cost'], 2) }}</strong></div>
+                <div class="metric-card"><span class="eyebrow">BASELINE NET P/L</span><strong>{{ number_format($spreadStressTest['baseline_net_profit_loss'], 2) }}</strong></div>
+                <div class="metric-card"><span class="eyebrow">SCENARIO NET P/L</span><strong>{{ number_format($spreadStressTest['scenario_net_profit_loss'], 2) }}</strong><span class="metric-note">change {{ number_format($spreadStressTest['net_profit_loss_change'], 2) }}</span></div>
+                <div class="metric-card"><span class="eyebrow">STOP LOSS TOUCHED</span><strong>{{ $spreadStressTest['stop_loss_touched_count'] }}</strong></div>
+                <div class="metric-card"><span class="eyebrow">NEW SPREAD STOP-OUTS</span><strong>{{ $spreadStressTest['stop_loss_triggered_by_spread_count'] }}</strong></div>
+            </div>
+            <div class="table-scroll">
+                <table>
+                    <thead><tr><th>ORDER</th><th>PAIR</th><th>ENTRY SPREAD</th><th>MIN SPREAD</th><th>MAX SPREAD</th><th>SCENARIO MAX</th><th>ENTRY COST</th><th>EXIT COST</th><th>STOP</th><th>BASE P/L</th><th>SCENARIO P/L</th></tr></thead>
+                    <tbody>
+                    @foreach ($spreadStressTest['trades'] as $spreadTrade)
+                        <tr>
+                            <td class="mono">#{{ $spreadTrade['order_id'] }}</td>
+                            <td>{{ $spreadTrade['pair'] ?? '—' }}</td>
+                            <td class="mono">{{ $spreadTrade['entry_spread_pips'] === null ? '—' : number_format($spreadTrade['entry_spread_pips'], 2) }}</td>
+                            <td class="mono">{{ $spreadTrade['minimum_spread_pips'] === null ? '—' : number_format($spreadTrade['minimum_spread_pips'], 2) }}</td>
+                            <td class="mono">{{ $spreadTrade['maximum_spread_pips'] === null ? '—' : number_format($spreadTrade['maximum_spread_pips'], 2) }}</td>
+                            <td class="mono">{{ $spreadTrade['scenario_maximum_spread_pips'] === null ? '—' : number_format($spreadTrade['scenario_maximum_spread_pips'], 2) }}</td>
+                            <td class="mono">{{ number_format($spreadTrade['additional_entry_cost'], 2) }}</td>
+                            <td class="mono">{{ number_format($spreadTrade['additional_exit_cost'], 2) }}</td>
+                            <td>{{ $spreadTrade['stop_loss_triggered_by_spread'] ? 'Spread stop-out' : ($spreadTrade['stop_loss_touched'] ? 'Already touched' : 'Not touched') }}</td>
+                            <td class="mono">{{ $spreadTrade['baseline_profit_loss'] === null ? '—' : number_format($spreadTrade['baseline_profit_loss'], 2) }}</td>
+                            <td class="mono">{{ $spreadTrade['scenario_profit_loss'] === null ? '—' : number_format($spreadTrade['scenario_profit_loss'], 2) }}</td>
                         </tr>
                     @endforeach
                     </tbody>

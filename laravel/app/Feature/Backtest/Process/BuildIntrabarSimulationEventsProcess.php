@@ -39,6 +39,8 @@ class BuildIntrabarSimulationEventsProcess
             $totalVolume = $this->volume($candle);
             $volumePerPoint = $totalVolume === null ? null : $totalVolume / count($phases);
             $cumulativeVolume = $totalVolume === null ? null : 0.0;
+            $observedHigh = $open;
+            $observedLow = $open;
 
             foreach ($phases as $phase) {
                 $referencePrice = $this->referencePrice($phase, $open, $high, $low, $close, $midpoint, $midLow, $midHigh);
@@ -48,6 +50,8 @@ class BuildIntrabarSimulationEventsProcess
                 $mid = $bid !== null && $ask !== null
                     ? ($bid + $ask) / 2
                     : $referencePrice;
+                $observedHigh = max($observedHigh, $mid);
+                $observedLow = min($observedLow, $mid);
                 $cumulativeVolume = $cumulativeVolume === null || $volumePerPoint === null
                     ? null
                     : $cumulativeVolume + $volumePerPoint;
@@ -60,6 +64,10 @@ class BuildIntrabarSimulationEventsProcess
                     $volumePerPoint,
                     $cumulativeVolume,
                     $candle->volume_type,
+                    $open,
+                    $observedHigh,
+                    $observedLow,
+                    $phase === IntrabarPhase::Open,
                 );
                 $strategyEvent = new StrategyMarketEvent($previousCandles, $point);
                 $executionCandle = $this->executionCandle($candle, $point, $high, $low);

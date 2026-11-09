@@ -13,11 +13,14 @@ final readonly class BacktestAnalysisOptions
     /**
      * @param  Option<float>  $stressParameter
      * @param  Option<MonteCarloSimulationConfig>  $monteCarloConfig
+     * @param  Option<float>  $spreadAdditionPips
      * @param  Option<int>  $clusterCount
      */
     private function __construct(
         public Option $stressParameter,
         public Option $monteCarloConfig,
+        public Option $spreadAdditionPips,
+        public bool $syntheticSpread,
         public Option $clusterCount,
         public int $selectedCluster,
     ) {}
@@ -40,6 +43,11 @@ final readonly class BacktestAnalysisOptions
         }
 
         $stressParameter = self::optionalFiniteNumber($validated, 'stress_x');
+        $spreadAdditionPips = self::optionalFiniteNumber($validated, 'spread_addition_pips');
+        $syntheticSpread = filter_var($validated['synthetic_spread'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if ($syntheticSpread && $spreadAdditionPips->isNone()) {
+            throw new UnexpectedValueException('Synthetic spread requires a spread addition value.');
+        }
         $monteCarloConfig = Option::none();
         if (filter_var($validated['monte_carlo'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
             $monteCarloConfig = Option::some(new MonteCarloSimulationConfig(
@@ -56,6 +64,8 @@ final readonly class BacktestAnalysisOptions
         return new self(
             stressParameter: $stressParameter,
             monteCarloConfig: $monteCarloConfig,
+            spreadAdditionPips: $spreadAdditionPips,
+            syntheticSpread: $syntheticSpread,
             clusterCount: Option::from($clusterCount),
             selectedCluster: $selectedCluster,
         );

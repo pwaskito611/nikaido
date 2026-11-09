@@ -2,12 +2,13 @@
 
 ## Purpose and available analyses
 
-Nikaido offers three optional, post-backtest views that can help expose
+Nikaido offers four optional, post-backtest views that can help expose
 sensitivity in observed results:
 
 | Analysis | What it changes or partitions | Reruns the strategy? |
 |---|---|---|
 | Fluctuation stress | Reprices selected closed-trade exits using observed excursion data and scalar `stress_x`. | No |
+| Spread stress | Adds a fixed width to observed spreads, reports incremental costs and stop reachability; synthetic mode supports missing quotes. | No |
 | Chronological clusters | Partitions decision history into 2–10 ordered slices and reports segment results. | No |
 | Monte Carlo | Shuffles or bootstraps closed-trade P&L outcomes into simulated sequences. | No |
 
@@ -29,6 +30,8 @@ Each method answers a different conditional question:
 
 - Stress asks how selected recorded trade exits change under the implemented
   excursion factor.
+- Spread sensitivity asks how a fixed additional bid/ask width changes recorded
+  trade costs and whether the widened adverse quote reaches the stop-loss.
 - Clusters show whether the result is concentrated in chronological parts of
   this sample; the boundaries are equal-count decision slices, not detected
   regimes.

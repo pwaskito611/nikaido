@@ -16,15 +16,24 @@ use Nikaido\Strategy\Models\StrategyMarketEvent;
 use Tests\TestCase;
 
 use function Nikaido\Strategy\main;
+use function Nikaido\Strategy\nextExponentialMovingAverage;
 
 class MainStrategyTest extends TestCase
 {
+    public function test_exponential_moving_average_uses_gauss_float_backend(): void
+    {
+        $average = nextExponentialMovingAverage(10.0, 20.0, 3);
+
+        $this->assertSame('float', $average->backend());
+        $this->assertEqualsWithDelta(15.0, (float) $average->value(), 0.000001);
+    }
+
     public function test_laravel_strategy_adapter_delegates_to_the_src_strategy_function(): void
     {
         $candles = $this->marketEvents([$this->candle(100.0)]);
         $context = new StrategyExecutionContext(10000.0, 'units', 1.0);
 
-        $expected = iterator_to_array(main($candles, $context));
+        $expected = iterator_to_array(main(Vec::fromArray($candles), $context));
         $actual = iterator_to_array((new Strategy)->execute($candles, $context));
 
         $this->assertEquals($expected, $actual);
@@ -80,6 +89,38 @@ class MainStrategyTest extends TestCase
             StrategySignal::Long,
             $decisions[$this->eventIndex(201, IntrabarPhase::Open) + 1]->signal,
         );
+    }
+
+    public function test_it_only_emits_a_non_none_signal_for_a_newly_opened_current_bar(): void
+    {
+        $candles = [...array_fill(0, 200, $this->candle(100.0)), $this->candle(130.0)];
+        $events = $this->marketEvents($candles);
+        $context = new StrategyExecutionContext(10000.0, 'units', 1.0);
+
+        $generator = main($events, $context);
+        $decisions = iterator_to_array($generator, false);
+
+        foreach ($events as $index => $event) {
+            if (! $event->currentBar->isNewOpened) {
+                $this->assertSame(StrategySignal::None, $decisions[$index]->signal);
+            }
+        }
+        $this->assertIsArray($generator->getReturn());
+    }
+
+    public function test_it_accepts_and_returns_state_for_the_next_calculation(): void
+    {
+        $context = new StrategyExecutionContext(10000.0, 'units', 1.0);
+        $events = $this->marketEvents([$this->candle(100.0), $this->candle(101.0)]);
+        $firstRun = main(array_slice($events, 0, count(IntrabarPhase::cases())), $context);
+        iterator_to_array($firstRun, false);
+        $state = $firstRun->getReturn();
+
+        $secondRun = main(array_slice($events, count(IntrabarPhase::cases())), $context, $state);
+        iterator_to_array($secondRun, false);
+
+        $this->assertSame([100.0], $state['completedCloses']);
+        $this->assertSame([100.0, 101.0], $secondRun->getReturn()['completedCloses']);
     }
 
     public function test_it_emits_short_after_bearish_ema_cross_below_sma_200_with_two_to_one_reward(): void
@@ -332,6 +373,8 @@ class MainStrategyTest extends TestCase
             $midpoint = ($low + $high) / 2;
             $midLow = ($low + $midpoint) / 2;
             $midHigh = ($midpoint + $high) / 2;
+            $observedHigh = $open;
+            $observedLow = $open;
             $prices = [
                 IntrabarPhase::Open->value => $open,
                 IntrabarPhase::Low->value => $low,
@@ -346,6 +389,8 @@ class MainStrategyTest extends TestCase
                 $bid = $this->quoteAt($candle, 'bid', $phase);
                 $ask = $this->quoteAt($candle, 'ask', $phase);
                 $mid = $bid !== null && $ask !== null ? ($bid + $ask) / 2 : $prices[$phase->value];
+                $observedHigh = max($observedHigh, $mid);
+                $observedLow = min($observedLow, $mid);
                 $events[] = new StrategyMarketEvent(
                     $previousCandles,
                     new IntrabarPricePoint(
@@ -357,6 +402,10 @@ class MainStrategyTest extends TestCase
                         null,
                         null,
                         null,
+                        $open,
+                        $observedHigh,
+                        $observedLow,
+                        $phase === IntrabarPhase::Open,
                     ),
                 );
             }

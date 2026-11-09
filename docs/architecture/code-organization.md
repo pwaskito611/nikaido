@@ -29,7 +29,7 @@ of working directory.
 | [`DataImport`](../../laravel/app/Feature/DataImport/) | Incoming-session lifecycle, authenticated push API, and request validation. |
 | [`MarketExploration`](../../laravel/app/Feature/MarketExploration/) | Selection and presentation-data preparation for market candles. |
 | [`Backtest`](../../laravel/app/Feature/Backtest/) | Workbench/API backtest entry points, input/configuration, simulation and execution, multi-pair jobs, and saved market-type run records. |
-| [`Evaluation`](../../laravel/app/Feature/Evaluation/) | Workbench backtest-result pages, performance metrics, clustering, Monte Carlo simulation, and fluctuation stress testing. |
+| [`Evaluation`](../../laravel/app/Feature/Evaluation/) | Workbench backtest-result pages, performance metrics, clustering, Monte Carlo simulation, fluctuation stress, and spread sensitivity. |
 
 ## Component roles as implemented
 

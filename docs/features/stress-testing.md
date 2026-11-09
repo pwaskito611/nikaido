@@ -43,6 +43,33 @@ extremes. It is not an independently sampled adverse price shock and not
 equivalent to increasing volatility: volatility would alter the path and
 potentially entry/exit triggers, which this analysis does not do.
 
+## Spread stress testing
+
+Spread stress is a separate post-backtest execution sensitivity. Submit a
+finite, non-negative `spread_addition_pips` value to add a fixed spread width
+to the stored quote observations. The width is split evenly: bid is reduced by
+half and ask is increased by half. Pair pip size follows the existing FX
+convention (0.0001, or 0.01 for JPY quotes).
+
+When bid/ask data exists, the result reports the quantity-weighted entry spread
+and the minimum and maximum observed spread from the first entry fill through
+the actual exit phase (or the final recorded event for an open position). It
+also reports added entry/exit cost and whether the widened adverse quote reaches
+the stop-loss. The stop check uses the recorded adverse executable quote
+(bid-low for longs, ask-high for shorts); it does not construct a new candle
+path or rerun the strategy.
+
+`synthetic_spread=1` allows evaluation when quote observations are absent. In
+that case the baseline spread is treated as zero and the configured addition is
+used as the synthetic spread. With observed quotes, the same addition widens
+the observed spread. Without quote observations or synthetic mode, the form
+reports a validation error. Failed and portfolio-rejected entries are excluded.
+
+Spread stress is incremental to the stored baseline: original entry/exit
+quotes, slippage, and trade costs are not applied a second time. This is a
+fixed-width scenario, not a reconstruction of changing market liquidity, and
+P/L remains in each pair's reported quote/account units without FX conversion.
+
 ## Output metrics and edge behavior
 
 The analysis returns baseline and scenario net profit, expectancy (net profit

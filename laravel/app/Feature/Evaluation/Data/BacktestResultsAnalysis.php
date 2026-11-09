@@ -19,6 +19,7 @@ final readonly class BacktestResultsAnalysis
      * @param  Option<int>  $clusterCount
      * @param  Option<int>  $selectedCluster
      * @param  Option<FluctuationStressTestResult>  $stressTest
+     * @param  Option<SpreadStressTestResult>  $spreadStressTest
      * @param  Option<MonteCarloSimulationResult>  $monteCarlo
      */
     public function __construct(
@@ -35,5 +36,6 @@ final readonly class BacktestResultsAnalysis
         public float $medianDrawdownPercent,
         public Option $stressTest,
         public Option $monteCarlo,
+        public Option $spreadStressTest,
     ) {}
 }

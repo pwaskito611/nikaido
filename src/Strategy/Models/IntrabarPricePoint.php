@@ -21,10 +21,6 @@ final readonly class IntrabarPricePoint
         public ?float $volume,
         public ?float $cumulativeVolume,
         public ?string $volumeType,
-        public float $open,
-        public float $high,
-        public float $low,
-        public bool $isNewOpened,
     ) {
         $this->currentPrice = $mid;
 
@@ -32,17 +28,6 @@ final readonly class IntrabarPricePoint
             if (! is_finite($value)) {
                 throw new InvalidArgumentException('Intrabar prices and volume must be finite.');
             }
-        }
-        foreach ([$open, $high, $low] as $price) {
-            if (! is_finite($price)) {
-                throw new InvalidArgumentException('Current-bar OHLC prices must be finite.');
-            }
-        }
-        if ($high < $low || $mid < $low || $mid > $high) {
-            throw new InvalidArgumentException('Current-bar high and low must contain its current price.');
-        }
-        if ($isNewOpened !== ($phase === IntrabarPhase::Open)) {
-            throw new InvalidArgumentException('A current bar is new only during its open phase.');
         }
         if (($volume !== null && $volume < 0) || ($cumulativeVolume !== null && $cumulativeVolume < 0)) {
             throw new InvalidArgumentException('Intrabar volume cannot be negative.');

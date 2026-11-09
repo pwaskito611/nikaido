@@ -37,7 +37,7 @@ class NikaidoWorkerSupervisorCommand extends Command
 
         while (! $stopping) {
             $worker = new Process(
-                [PHP_BINARY, base_path('artisan'), 'queue:work', '--tries=1', '--timeout=0'],
+                [PHP_BINARY, base_path('artisan'), 'queue:work', '--tries=1', '--timeout=0', '--max-jobs=1'],
                 base_path(),
             );
             $worker->setTimeout(null);
@@ -56,8 +56,10 @@ class NikaidoWorkerSupervisorCommand extends Command
                 break;
             }
 
-            $this->warn("Queue worker exited with code {$exitCode}; restarting in 1 second.");
-            usleep(1_000_000);
+            if ($exitCode !== self::SUCCESS) {
+                $this->warn("Queue worker exited with code {$exitCode}; restarting in 1 second.");
+                usleep(1_000_000);
+            }
         }
 
         return self::SUCCESS;

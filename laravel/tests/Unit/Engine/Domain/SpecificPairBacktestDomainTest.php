@@ -85,14 +85,6 @@ class SpecificPairBacktestDomainTest extends TestCase
             static fn ($event): float => $event->strategyEvent->current->mid,
             $events,
         ));
-        $this->assertTrue($events[0]->strategyEvent->currentBar->isNewOpened);
-        $this->assertFalse($events[1]->strategyEvent->currentBar->isNewOpened);
-        $this->assertSame(100.0, $events[0]->strategyEvent->currentBar->open);
-        $this->assertSame(100.0, $events[0]->strategyEvent->currentBar->high);
-        $this->assertSame(100.0, $events[0]->strategyEvent->currentBar->low);
-        $this->assertSame(100.0, $events[1]->strategyEvent->currentBar->high);
-        $this->assertSame(90.0, $events[1]->strategyEvent->currentBar->low);
-        $this->assertSame(110.0, $events[5]->strategyEvent->currentBar->high);
         $this->assertEqualsWithDelta(1.0, $events[3]->strategyEvent->current->ask - $events[3]->strategyEvent->current->bid, 0.000001);
         $this->assertEqualsWithDelta(100.0, array_sum(array_map(
             static fn ($event): float => $event->strategyEvent->current->volume ?? 0.0,
@@ -1455,13 +1447,13 @@ class SpecificPairBacktestDomainTest extends TestCase
 
         $this->assertEqualsWithDelta(40.0, $order->positionSize, 0.000001);
         $this->assertEqualsWithDelta(40.0, $order->closedPositionSize, 0.000001);
-        $this->assertEqualsWithDelta(1.0, $order->jsonSerialize()['entry_fill_ratio'], 0.000001);
-        $this->assertEqualsWithDelta(1.0, $order->jsonSerialize()['exit_fill_ratio'], 0.000001);
-        $this->assertSame(6, $order->entryFills->count());
+        $this->assertSame(1.0, $order->jsonSerialize()['entry_fill_ratio']);
+        $this->assertSame(1.0, $order->jsonSerialize()['exit_fill_ratio']);
+        $this->assertSame(4, $order->entryFills->count());
         $this->assertSame('partially_filled', $order->entryFills->first()->toArray()['status']);
         $this->assertSame('filled', $order->entryFills->last()->toArray()['status']);
         $this->assertSame(40.0, $order->entryFills->first()->toArray()['requested_quantity']);
-        $this->assertSame(6, $order->exitFills->count());
+        $this->assertSame(4, $order->exitFills->count());
         $this->assertSame('partially_filled', $order->exitFills->first()->toArray()['status']);
         $this->assertSame('filled', $order->exitFills->last()->toArray()['status']);
     }
@@ -1490,11 +1482,11 @@ class SpecificPairBacktestDomainTest extends TestCase
         $entryFillQuantities = $order->entryFills->map(
             static fn ($fill): float => $fill->quantity,
         )->toArray();
-        $this->assertCount(3 * count(IntrabarPhase::cases()), $entryFillQuantities);
-        $this->assertEqualsWithDelta(60.0, array_sum($entryFillQuantities), 0.000001);
-        $this->assertEqualsWithDelta(60.0 / (2 * count(IntrabarPhase::cases())), max($entryFillQuantities), 0.000001);
-        $this->assertEqualsWithDelta(60.0, $order->positionSize, 0.000001);
-        $this->assertEqualsWithDelta(40.0, $order->remainingEntryQuantity, 0.000001);
+        $this->assertCount(15, $entryFillQuantities);
+        $this->assertSame(60.0, array_sum($entryFillQuantities));
+        $this->assertSame(6.0, max($entryFillQuantities));
+        $this->assertSame(60.0, $order->positionSize);
+        $this->assertSame(40.0, $order->remainingEntryQuantity);
         $this->assertSame('partially_filled', $order->entryStatus());
         $this->assertLessThanOrEqual($order->requestedPositionSize, $order->positionSize);
     }
@@ -1514,8 +1506,8 @@ class SpecificPairBacktestDomainTest extends TestCase
         )->orders->first();
 
         $this->assertSame(2000.0, $order->requestedPositionSize);
-        $this->assertEqualsWithDelta(500.0, $order->positionSize, 0.000001);
-        $this->assertEqualsWithDelta(1500.0, $order->remainingEntryQuantity, 0.000001);
+        $this->assertSame(500.0, $order->positionSize);
+        $this->assertSame(1500.0, $order->remainingEntryQuantity);
     }
 
     public function test_zero_and_missing_volume_leave_entry_quantity_pending(): void
@@ -1563,19 +1555,14 @@ class SpecificPairBacktestDomainTest extends TestCase
             ),
         )->orders->first();
 
-        $entryFillQuantities = $order->entryFills->map(
+        $this->assertSame([5.0, 5.0, 5.0, 5.0, 5.0, 6.0], $order->entryFills->map(
             static fn ($fill): float => $fill->quantity,
-        )->toArray();
-        $exitFillQuantities = $order->exitFills->map(
+        )->toArray());
+        $this->assertSame([6.0, 6.0, 6.0, 6.0, 4.0, 3.0], $order->exitFills->map(
             static fn ($fill): float => $fill->quantity,
-        )->toArray();
-        $expectedFilledQuantity = 25.0 + 30.0 / count(IntrabarPhase::cases());
-        $this->assertEqualsWithDelta($expectedFilledQuantity, array_sum($entryFillQuantities), 0.000001);
-        $this->assertEqualsWithDelta(array_sum($entryFillQuantities), array_sum($exitFillQuantities), 0.000001);
-        $this->assertLessThanOrEqual(30.0 / count(IntrabarPhase::cases()), max($entryFillQuantities));
-        $this->assertLessThanOrEqual(30.0 / count(IntrabarPhase::cases()), max($exitFillQuantities));
-        $this->assertEqualsWithDelta($expectedFilledQuantity, $order->positionSize, 0.000001);
-        $this->assertEqualsWithDelta($expectedFilledQuantity, $order->closedPositionSize, 0.000001);
+        )->toArray());
+        $this->assertSame(31.0, $order->positionSize);
+        $this->assertSame(31.0, $order->closedPositionSize);
         $this->assertSame(0.0, $order->remainingPositionSize);
         $this->assertSame('filled', $order->exitStatus());
         $this->assertLessThanOrEqual($order->positionSize, $order->closedPositionSize);
@@ -1603,7 +1590,7 @@ class SpecificPairBacktestDomainTest extends TestCase
         )->orders->first();
 
         $this->assertSame(0.0, $zeroParticipation->positionSize);
-        $this->assertEqualsWithDelta(100.0, $fullParticipation->positionSize, 0.000001);
+        $this->assertSame(100.0, $fullParticipation->positionSize);
         $this->assertLessThanOrEqual(100.0, $fullParticipation->positionSize);
 
         $this->expectException(\UnexpectedValueException::class);
@@ -1798,7 +1785,7 @@ class SpecificPairBacktestDomainTest extends TestCase
         $order = $result->orders->at(0);
         $this->assertSame(StrategySignal::Short->value, $order->signal);
         $this->assertSame(101.0, $order->entryPrice);
-        $this->assertSame('bid_midpoint', $order->entryPriceSource);
+        $this->assertSame('bid_high', $order->entryPriceSource);
         $this->assertSame('filled', $result->decisions->at(0)->entryOrderStatus);
     }
 

@@ -7,6 +7,7 @@ namespace App\Platform\Strategy;
 use Nikaido\Strategy\Models\StrategyDecision;
 use Nikaido\Strategy\Models\StrategyExecutionContext;
 use Nikaido\Strategy\Models\StrategyMarketEvent;
+use UnexpectedValueException;
 
 class Strategy
 {
@@ -17,6 +18,18 @@ class Strategy
      */
     public function execute(iterable $marketEvents, StrategyExecutionContext $context, ?array $state = null): iterable
     {
-        return \Nikaido\Strategy\main($marketEvents, $context, $state);
+        $state ??= [];
+        foreach ($marketEvents as $event) {
+            if (! $event instanceof StrategyMarketEvent) {
+                throw new UnexpectedValueException('Strategy input must contain StrategyMarketEvent values.');
+            }
+
+            $result = \Nikaido\Strategy\main($event, $context, $state);
+            $state = $result->state;
+
+            yield $result->decision;
+        }
+
+        return $state;
     }
 }

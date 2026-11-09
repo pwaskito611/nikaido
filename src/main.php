@@ -9,12 +9,12 @@ use Exact\Query\Query;
 use Gauss\Number\Number;
 use Gauss\TimeSeries\Smoothing\MovingAverage;
 use Gauss\TimeSeries\TimeSeries;
-use Generator;
 use InvalidArgumentException;
 use Nikaido\Strategy\Enums\IntrabarPhase;
 use Nikaido\Strategy\Enums\StrategySignal;
 use Nikaido\Strategy\Models\StrategyDecision;
 use Nikaido\Strategy\Models\StrategyExecutionContext;
+use Nikaido\Strategy\Models\StrategyExecutionResult;
 use Nikaido\Strategy\Models\StrategyMarketEvent;
 use UnexpectedValueException;
 
@@ -27,12 +27,15 @@ const TAKE_PROFIT_RISK_MULTIPLE = 2.0;
  * Illustrative strategy only: replace this logic and adjust the src/ structure
  * to fit your strategy while preserving the established backtest contract.
  *
- * @param  iterable<StrategyMarketEvent>  $marketEvents  Current intrabar prices with completed candle history.
- * @param  array<string, mixed>|null  $state  Optional strategy state returned by a previous run.
- * @return Generator<int, StrategyDecision, mixed, array<string, mixed>>
+ * Evaluate one current event using only its supplied completed history and prior strategy state.
+ *
+ * @param  array<string, mixed>|null  $state  State returned by the previous event evaluation.
  */
-function main(iterable $marketEvents, StrategyExecutionContext $context, ?array $state = null): Generator
-{
+function main(
+    StrategyMarketEvent $event,
+    StrategyExecutionContext $context,
+    ?array $state = null,
+): StrategyExecutionResult {
     $state ??= [];
     $completedClosesState = $state['completedCloses'] ?? [];
     if (! is_array($completedClosesState) || ! array_is_list($completedClosesState)) {
@@ -54,54 +57,42 @@ function main(iterable $marketEvents, StrategyExecutionContext $context, ?array 
     $completedFast = $completedFast === null ? null : (float) $completedFast;
     $completedSlow = $completedSlow === null ? null : (float) $completedSlow;
 
-    foreach ($marketEvents as $event) {
-        if (! $event instanceof StrategyMarketEvent) {
-            throw new UnexpectedValueException('Strategy input must contain StrategyMarketEvent values.');
-        }
-        $candleTimestamp = $event->currentBar->timestamp->format('Y-m-d H:i:s.u');
+    $candleTimestamp = $event->currentBar->timestamp->format('Y-m-d H:i:s.u');
+    if (! $historyInitialized) {
+        /** @var array{fast: ?float, slow: ?float, closes: Vec<float>} $history */
+        $history = Query::from($event->previousCandles)->fold(
+            ['fast' => $completedFast, 'slow' => $completedSlow, 'closes' => $completedCloses],
+            static function (array $history, object $candle): array {
+                if (! is_numeric($candle->close) || ! is_finite((float) $candle->close)) {
+                    throw new UnexpectedValueException('Every completed candle must have a finite numeric close for MA cross analysis.');
+                }
+                $close = (float) $candle->close;
+                $closes = $history['closes']->append($close);
 
-        if (! $historyInitialized) {
-            /** @var array{fast: ?float, slow: ?float, closes: Vec<float>} $history */
-            $history = Query::from($event->previousCandles)->fold(
-                ['fast' => $completedFast, 'slow' => $completedSlow, 'closes' => $completedCloses],
-                static function (array $history, object $candle): array {
-                    if (! is_numeric($candle->close) || ! is_finite((float) $candle->close)) {
-                        throw new UnexpectedValueException('Every completed candle must have a finite numeric close for MA cross analysis.');
-                    }
-                    $close = (float) $candle->close;
-                    $closes = $history['closes']->append($close);
+                return [
+                    'fast' => (float) nextExponentialMovingAverage($history['fast'], $close, FAST_EMA_PERIOD)->value(),
+                    'slow' => (float) nextExponentialMovingAverage($history['slow'], $close, SLOW_EMA_PERIOD)->value(),
+                    'closes' => $closes->count() >= TREND_MA_PERIOD ? $closes->tail() : $closes,
+                ];
+            },
+        );
+        $completedFast = $history['fast'];
+        $completedSlow = $history['slow'];
+        $completedCloses = $history['closes'];
+        $historyInitialized = true;
+    }
 
-                    return [
-                        'fast' => (float) nextExponentialMovingAverage($history['fast'], $close, FAST_EMA_PERIOD)->value(),
-                        'slow' => (float) nextExponentialMovingAverage($history['slow'], $close, SLOW_EMA_PERIOD)->value(),
-                        'closes' => $closes->count() >= TREND_MA_PERIOD ? $closes->tail() : $closes,
-                    ];
-                },
-            );
-            $completedFast = $history['fast'];
-            $completedSlow = $history['slow'];
-            $completedCloses = $history['closes'];
-            $historyInitialized = true;
-        }
-
-        if ($event->currentBar->isNewOpened) {
-            $openCandleTimestamp = $candleTimestamp;
-            $decision = $pendingSignal === StrategySignal::None
-                ? new StrategyDecision(StrategySignal::None, null, null)
-                : entryDecision($event, $pendingSignal, $context);
-            $pendingSignal = StrategySignal::None;
-            yield $decision;
-
-            continue;
-        }
-
-        if ($event->currentBar->phase === IntrabarPhase::Close) {
-            if (($openCandleTimestamp !== null && $openCandleTimestamp !== $candleTimestamp)
-                || $lastProcessedCloseTimestamp === $candleTimestamp) {
-                yield new StrategyDecision(StrategySignal::None, null, null);
-
-                continue;
-            }
+    if ($event->currentBar->phase === IntrabarPhase::Open) {
+        $openCandleTimestamp = $candleTimestamp;
+        $decision = $pendingSignal === StrategySignal::None
+            ? new StrategyDecision(StrategySignal::None, null, null)
+            : entryDecision($event, $pendingSignal, $context);
+        $pendingSignal = StrategySignal::None;
+    } elseif ($event->currentBar->phase === IntrabarPhase::Close) {
+        if (($openCandleTimestamp !== null && $openCandleTimestamp !== $candleTimestamp)
+            || $lastProcessedCloseTimestamp === $candleTimestamp) {
+            $decision = new StrategyDecision(StrategySignal::None, null, null);
+        } else {
             $lastProcessedCloseTimestamp = $candleTimestamp;
             $price = $event->currentBar->currentPrice;
             $currentFast = (float) nextExponentialMovingAverage($completedFast, $price, FAST_EMA_PERIOD)->value();
@@ -131,12 +122,13 @@ function main(iterable $marketEvents, StrategyExecutionContext $context, ?array 
             if ($completedCloses->count() >= TREND_MA_PERIOD) {
                 $completedCloses = $completedCloses->tail();
             }
+            $decision = new StrategyDecision(StrategySignal::None, null, null);
         }
-
-        yield new StrategyDecision(StrategySignal::None, null, null);
+    } else {
+        $decision = new StrategyDecision(StrategySignal::None, null, null);
     }
 
-    return [
+    return new StrategyExecutionResult($decision, [
         'completedFast' => $completedFast,
         'completedSlow' => $completedSlow,
         'completedCloses' => $completedCloses->toArray(),
@@ -144,7 +136,7 @@ function main(iterable $marketEvents, StrategyExecutionContext $context, ?array 
         'pendingSignal' => $pendingSignal->value,
         'openCandleTimestamp' => $openCandleTimestamp,
         'lastProcessedCloseTimestamp' => $lastProcessedCloseTimestamp,
-    ];
+    ]);
 }
 
 function validateStrategyState(

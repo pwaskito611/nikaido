@@ -30,13 +30,14 @@ class MainStrategyTest extends TestCase
 
     public function test_laravel_strategy_adapter_delegates_to_the_src_strategy_function(): void
     {
-        $candles = $this->marketEvents([$this->candle(100.0)]);
+        $candles = $this->marketEvents([$this->candle(100.0), $this->candle(101.0)]);
         $context = new StrategyExecutionContext(10000.0, 'units', 1.0);
-
-        $expected = iterator_to_array(main(Vec::fromArray($candles), $context));
-        $actual = iterator_to_array((new Strategy)->execute($candles, $context));
+        [$expected, $expectedState] = $this->runMain($candles, $context);
+        $generator = (new Strategy)->execute($candles, $context);
+        $actual = iterator_to_array($generator, false);
 
         $this->assertEquals($expected, $actual);
+        $this->assertSame($expectedState, $generator->getReturn());
     }
 
     public function test_it_emits_long_after_bullish_ema_cross_above_sma_200_with_two_to_one_reward(): void
@@ -79,10 +80,10 @@ class MainStrategyTest extends TestCase
         $closeEventIndex = $this->eventIndex(200, IntrabarPhase::Close);
         array_splice($events, $closeEventIndex + 1, 0, [$events[$closeEventIndex]]);
 
-        $decisions = iterator_to_array(main(
+        [$decisions] = $this->runMain(
             $events,
             new StrategyExecutionContext(10000.0, 'units', 1.0),
-        ), false);
+        );
 
         $this->assertSame(StrategySignal::None, $decisions[$closeEventIndex + 1]->signal);
         $this->assertSame(
@@ -91,36 +92,27 @@ class MainStrategyTest extends TestCase
         );
     }
 
-    public function test_it_only_emits_a_non_none_signal_for_a_newly_opened_current_bar(): void
+    public function test_main_returns_a_decision_and_state_for_a_single_current_event(): void
     {
         $candles = [...array_fill(0, 200, $this->candle(100.0)), $this->candle(130.0)];
         $events = $this->marketEvents($candles);
         $context = new StrategyExecutionContext(10000.0, 'units', 1.0);
+        $result = main($events[0], $context);
 
-        $generator = main($events, $context);
-        $decisions = iterator_to_array($generator, false);
-
-        foreach ($events as $index => $event) {
-            if (! $event->currentBar->isNewOpened) {
-                $this->assertSame(StrategySignal::None, $decisions[$index]->signal);
-            }
-        }
-        $this->assertIsArray($generator->getReturn());
+        $this->assertSame(StrategySignal::None, $result->decision->signal);
+        $this->assertIsArray($result->state);
     }
 
     public function test_it_accepts_and_returns_state_for_the_next_calculation(): void
     {
         $context = new StrategyExecutionContext(10000.0, 'units', 1.0);
         $events = $this->marketEvents([$this->candle(100.0), $this->candle(101.0)]);
-        $firstRun = main(array_slice($events, 0, count(IntrabarPhase::cases())), $context);
-        iterator_to_array($firstRun, false);
-        $state = $firstRun->getReturn();
+        [, $state] = $this->runMain(array_slice($events, 0, count(IntrabarPhase::cases())), $context);
 
-        $secondRun = main(array_slice($events, count(IntrabarPhase::cases())), $context, $state);
-        iterator_to_array($secondRun, false);
+        [, $nextState] = $this->runMain(array_slice($events, count(IntrabarPhase::cases())), $context, $state);
 
         $this->assertSame([100.0], $state['completedCloses']);
-        $this->assertSame([100.0, 101.0], $secondRun->getReturn()['completedCloses']);
+        $this->assertSame([100.0, 101.0], $nextState['completedCloses']);
     }
 
     public function test_it_emits_short_after_bearish_ema_cross_below_sma_200_with_two_to_one_reward(): void
@@ -233,7 +225,7 @@ class MainStrategyTest extends TestCase
         $firstEntryEvent = $this->eventIndex(201, IntrabarPhase::Open);
         $secondEntryEvent = $this->eventIndex(203, IntrabarPhase::Open);
 
-        foreach (main($candles, $context) as $index => $decision) {
+        foreach ((new Strategy)->execute($candles, $context) as $index => $decision) {
             if ($index === $firstEntryEvent) {
                 $this->assertSame(StrategySignal::Long, $decision->signal);
                 $firstQuantity = $decision->quantity;
@@ -263,7 +255,7 @@ class MainStrategyTest extends TestCase
         $context = new StrategyExecutionContext(10000.0, 'contract', 50.0);
         $entryEvent = $this->eventIndex(201, IntrabarPhase::Open);
 
-        foreach (main($candles, $context) as $index => $decision) {
+        foreach ((new Strategy)->execute($candles, $context) as $index => $decision) {
             if ($index === $entryEvent) {
                 $this->assertSame(StrategySignal::Long, $decision->signal);
                 $this->assertSame(2.0, $decision->quantity);
@@ -289,7 +281,7 @@ class MainStrategyTest extends TestCase
         $context = new StrategyExecutionContext(10000.0, 'lot', 100000.0);
         $entryEvent = $this->eventIndex(201, IntrabarPhase::Open);
 
-        foreach (main($candles, $context) as $index => $decision) {
+        foreach ((new Strategy)->execute($candles, $context) as $index => $decision) {
             if ($index === $entryEvent) {
                 $this->assertSame(StrategySignal::Long, $decision->signal);
                 $this->assertSame(0.001, $decision->quantity);
@@ -315,7 +307,7 @@ class MainStrategyTest extends TestCase
         $context->currentCapital = -1.0;
         $entryEvent = $this->eventIndex(201, IntrabarPhase::Open);
 
-        foreach (main($candles, $context) as $index => $decision) {
+        foreach ((new Strategy)->execute($candles, $context) as $index => $decision) {
             if ($index === $entryEvent) {
                 $this->assertSame(StrategySignal::None, $decision->signal);
                 $this->assertNull($decision->quantity);
@@ -349,12 +341,29 @@ class MainStrategyTest extends TestCase
     private function decisions(iterable $candles, float $capital = 10000.0): Vec
     {
         return Vec::fromArray(iterator_to_array(
-            main(
+            (new Strategy)->execute(
                 $this->marketEvents($candles),
                 new StrategyExecutionContext($capital, 'units', 1.0),
             ),
             false,
         ));
+    }
+
+    /**
+     * @param  iterable<StrategyMarketEvent>  $events
+     * @param  array<string, mixed>|null  $state
+     * @return array{list<StrategyDecision>, array<string, mixed>}
+     */
+    private function runMain(iterable $events, StrategyExecutionContext $context, ?array $state = null): array
+    {
+        $decisions = [];
+        foreach ($events as $event) {
+            $result = main($event, $context, $state);
+            $decisions[] = $result->decision;
+            $state = $result->state;
+        }
+
+        return [$decisions, $state ?? []];
     }
 
     /**
@@ -373,8 +382,6 @@ class MainStrategyTest extends TestCase
             $midpoint = ($low + $high) / 2;
             $midLow = ($low + $midpoint) / 2;
             $midHigh = ($midpoint + $high) / 2;
-            $observedHigh = $open;
-            $observedLow = $open;
             $prices = [
                 IntrabarPhase::Open->value => $open,
                 IntrabarPhase::Low->value => $low,
@@ -389,8 +396,6 @@ class MainStrategyTest extends TestCase
                 $bid = $this->quoteAt($candle, 'bid', $phase);
                 $ask = $this->quoteAt($candle, 'ask', $phase);
                 $mid = $bid !== null && $ask !== null ? ($bid + $ask) / 2 : $prices[$phase->value];
-                $observedHigh = max($observedHigh, $mid);
-                $observedLow = min($observedLow, $mid);
                 $events[] = new StrategyMarketEvent(
                     $previousCandles,
                     new IntrabarPricePoint(
@@ -402,10 +407,6 @@ class MainStrategyTest extends TestCase
                         null,
                         null,
                         null,
-                        $open,
-                        $observedHigh,
-                        $observedLow,
-                        $phase === IntrabarPhase::Open,
                     ),
                 );
             }

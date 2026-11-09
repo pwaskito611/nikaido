@@ -41,11 +41,13 @@ is preserved. A queue driver that does not support clearing causes the command
 to report an error after workers and the managed server have been stopped.
 These are development process helpers, not a production process supervisor.
 
-The supervisor runs `php artisan queue:work --tries=1 --timeout=0` and restarts
-the worker one second after it exits. This restarts the worker process, but does
-not retry a job Laravel has already marked failed; job retry behavior remains
-controlled by `--tries=1` and the queue connection. Market-type backtests require
-a queue connection other than `sync`; see
+The supervisor runs `php artisan queue:work --tries=1 --timeout=0 --max-jobs=1`
+and restarts the worker after each job. Starting a fresh process for every job
+ensures code changes are loaded before the next queued pair backtest. The
+supervisor waits one second before restarting after an unexpected worker exit.
+This does not retry a job Laravel has already marked failed; job retry behavior
+remains controlled by `--tries=1` and the queue connection. Market-type
+backtests require a queue connection other than `sync`; see
 [Concurrency](../features/concurrency.md).
 
 ## Setup and development

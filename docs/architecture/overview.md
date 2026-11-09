@@ -66,8 +66,9 @@ flowchart LR
 For a single-pair run, the Backtest controller receives the UI submission and
 the Action loads market data before invoking the simulation process. The
 process delegates strategy decisions through the Laravel adapter to
-`src/main.php`; the strategy code returns one decision per intrabar event. The result
-is retained in the browser session and displayed by the Evaluation UI.
+`src/main.php`, which the adapter calls once per intrabar event while carrying
+strategy state between calls. The result is retained in the browser session
+and displayed by the Evaluation UI.
 Market-type submissions dispatch queued pair jobs; their persisted results
 can be reopened through the same UI. No CLI strategy execution workflow is
 introduced.

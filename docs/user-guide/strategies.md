@@ -28,10 +28,15 @@ The process supplies `main()` an ordered iterable of
 [`StrategyMarketEvent`](../../src/Strategy/Models/StrategyMarketEvent.php)
 objects and a
 [`StrategyExecutionContext`](../../src/Strategy/Models/StrategyExecutionContext.php).
-Each event has `previousCandles` (`Vec<MarketPrice>`) and a current
-[`IntrabarPricePoint`](../../src/Strategy/Models/IntrabarPricePoint.php) with
-timestamp, phase, mid, optional bid/ask, simulated segment volume, cumulative
-volume, and volume type. A bullish path is `Open → Low → MidLow → Midpoint →
+The iterable may be an Exact collection such as `Vec` or a streaming generator;
+`main()` keeps it iterable so the backtest can provide events without
+materializing the full stream.
+Each event has `previousCandles` (`Vec<MarketPrice>`) and a `currentBar`
+([`IntrabarPricePoint`](../../src/Strategy/Models/IntrabarPricePoint.php)) with
+timestamp, phase, current price, observed open/high/low, `isNewOpened`, optional
+bid/ask, simulated segment volume, cumulative volume, and volume type. Its
+high/low reflect only prices observed so far in the intrabar path. A bullish
+path is `Open → Low → MidLow → Midpoint →
 MidHigh → High → Close`; a bearish candle reverses the extremes: `Open → High
 → MidHigh → Midpoint → MidLow → Low → Close`.
 Strategy sees no future points and returns one
@@ -42,10 +47,50 @@ throws if the strategy returns too few or too many.
 [`src/main.php`](../../src/main.php) contains an illustrative moving-average
 strategy, not a required strategy for the application. Replace its logic and
 adjust the `src/` structure to fit your strategy while preserving the entry
-point `main(iterable $marketEvents, StrategyExecutionContext $context)` and
-one-decision-per-intrabar-event contract. Volume is divided equally across the
-seven simulated points; its sum remains the source candle's volume. This is an
-assumption, not observed tick-by-tick volume.
+point `main(iterable $marketEvents, StrategyExecutionContext $context, ?array $state = null)`
+and one-decision-per-intrabar-event contract. `main()` emits `None` unless
+`currentBar->isNewOpened` is true; it may still update its internal strategy
+state at later phases.
+
+The optional `$state` argument is a checkpoint for the strategy's own
+calculation. For the example strategy it contains the fast and slow EMA,
+rolling completed closes, whether candle history has been initialized, a
+signal waiting for the next candle's open, and timestamps used to prevent
+duplicate close processing. It is not the engine's order/position state;
+`StrategyExecutionContext` remains the source for run context such as current
+capital.
+
+Because `main()` is a generator, its returned state is available only after
+the generator has been consumed to completion. To continue a strategy over
+successive event batches, pass that returned array into the next call:
+
+```php
+$state = null;
+
+foreach ([$firstEventBatch, $nextEventBatch] as $eventBatch) {
+    $decisions = \Nikaido\Strategy\main($eventBatch, $context, $state);
+
+    foreach ($decisions as $decision) {
+        // Consume or store this event's strategy decision.
+    }
+
+    $state = $decisions->getReturn();
+}
+```
+
+In the normal backtest flow, the engine calls the strategy once for its
+ordered event stream; it does not automatically checkpoint and resume strategy
+state across separate backtest runs. A new run can omit `$state` and let the
+strategy initialize itself from the completed-candle history in its events.
+
+Completed-candle history and its rolling close series use Exact `Query` and
+`Vec` operations. EMA calculations use Gauss `Number` with its native-float
+backend, and the 200-period moving average explicitly disables BCMath precision
+through Gauss. This trades decimal exactness for float arithmetic in the
+strategy's time-series indicators. Position-risk calculations remain separate
+from those indicators. Volume is divided equally across the seven simulated
+points; its sum remains the source candle's volume. This is an assumption, not
+observed tick-by-tick volume.
 
 The signal is a `StrategySignal` enum: `Long`, `Short`, `None`, or `Close`.
 An entry (`Long` or `Short`) must supply a positive quantity and both a stop
@@ -200,35 +245,37 @@ engine does not automatically alter orders or P/L based on them. See the
 ## Application data and tests
 
 For an application backtest, the loader reads the configured data before it
-calls `main(iterable $candles, StrategyExecutionContext $context)`. Strategy
-code in `src/main.php` consumes those arguments; it should not query Eloquent
-models or repositories. Context lookups use preloaded data, so they do not
-issue database queries per candle.
+calls `main(iterable $marketEvents, StrategyExecutionContext $context, ?array $state = null)`.
+The iterable contains ordered `StrategyMarketEvent` values, with one event per
+intrabar price point; the strategy returns one decision per event. Strategy code
+in `src/main.php` consumes those arguments; it should not query Eloquent models
+or repositories. Context lookups use preloaded data, so they do not issue
+database queries per event.
 
 | Workbench setting | Data supplied to the strategy |
 |---|---|
-| Selected primary pair, timeframe, and range | Chronological primary candles through `$candles`, including up to 200 earlier warm-up candles. |
+| Selected primary pair, timeframe, and range | Chronological primary `StrategyMarketEvent` values through `$marketEvents`; events expose up to 200 earlier warm-up candles in `previousCandles`. |
 | Primary pair's **Related Market Pairs** selections | Each configured pair/timeframe candle series in `$context->relatedMarketPairs`, keyed by pair ID. Use `candleAt()` for exact timestamp lookups. |
 | Fundamental's **Related market pairs** selections | Released observations for Fundamental entities linked directly to the primary pair, accessed through `$context->fundamentals()`. |
 | News items linked to the primary pair | Articles known by each candle timestamp, accessed through `$context->news()`. |
 
 Related candle series and Fundamental observations do not produce additional
-decisions. `main()` still returns one decision per primary candle. The
-relationship behavior and timestamp limitations are described in
+decisions. `main()` returns one decision per intrabar event for the primary
+pair. Relationship behavior and timestamp limitations are described in
 [Market data](market-data.md) and
 [Backtesting fundamentals](../concepts/backtesting-fundamentals.md).
 
-For a unit test, call the pure strategy entry point with in-memory candle
+For a unit test, call the pure strategy entry point with in-memory event
 fixtures and a constructed context; no database setup is needed:
 
 ```php
-$decisions = \Nikaido\Strategy\main($fixtureCandles, $fixtureContext);
+$decisions = \Nikaido\Strategy\main($fixtureEvents, $fixtureContext);
 ```
 
 The application adapter and backtest process supply these arguments during a
-real run. A missing or non-numeric close is rejected by `src/main.php`, and
-fewer than 200 closes produce `None` decisions with the current example
-strategy.
+real run. A missing or non-finite close in completed history is rejected by
+`src/main.php`, and fewer than 200 closes produce `None` decisions with the
+current example strategy.
 
 ## Performance and native acceleration
 

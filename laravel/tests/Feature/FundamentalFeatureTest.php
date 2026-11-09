@@ -212,7 +212,7 @@ class FundamentalFeatureTest extends TestCase
 
             public function __construct(private readonly int $fundamentalId) {}
 
-            public function execute(iterable $candles, StrategyExecutionContext $context): iterable
+            public function execute(iterable $candles, StrategyExecutionContext $context, ?array $state = null): iterable
             {
                 $this->context = $context;
                 $decisions = [];

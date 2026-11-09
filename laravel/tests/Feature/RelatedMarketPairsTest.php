@@ -232,7 +232,7 @@ class RelatedMarketPairsTest extends TestCase
 
             public int $primaryCandleCount = 0;
 
-            public function execute(iterable $candles, StrategyExecutionContext $context): iterable
+            public function execute(iterable $candles, StrategyExecutionContext $context, ?array $state = null): iterable
             {
                 $this->calls++;
                 $this->context = $context;

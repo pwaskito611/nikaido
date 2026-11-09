@@ -15,6 +15,7 @@ use App\Feature\Timeframes\Repository\TimeframeTypeRepository;
 use DateTimeInterface;
 use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
@@ -171,7 +172,13 @@ class InitiateMarketTypeBacktestAction
             try {
                 $this->dispatcher->dispatch(new RunMarketTypeBacktestPairJob($pairRunId));
             } catch (Throwable $exception) {
-                report($exception);
+                Log::error('Market-type pair backtest job dispatch failed.', [
+                    'market_type_backtest_run_id' => $runId,
+                    'pair_run_id' => $pairRunId,
+                    'exception_class' => $exception::class,
+                    'exception_message' => $exception->getMessage(),
+                    'exception' => $exception,
+                ]);
                 $this->recordResult->fail($pairRunId);
             }
         }

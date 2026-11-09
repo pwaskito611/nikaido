@@ -15,29 +15,19 @@ use Nikaido\Strategy\Models\StrategyExecutionContext;
 use Nikaido\Strategy\Models\StrategyMarketEvent;
 use Tests\TestCase;
 
-use function Nikaido\Strategy\main;
-use function Nikaido\Strategy\nextExponentialMovingAverage;
-
-class MainStrategyTest extends TestCase
+class StrategyTest extends TestCase
 {
-    public function test_exponential_moving_average_uses_gauss_float_backend(): void
-    {
-        $average = nextExponentialMovingAverage(10.0, 20.0, 3);
-
-        $this->assertSame('float', $average->backend());
-        $this->assertEqualsWithDelta(15.0, (float) $average->value(), 0.000001);
-    }
-
-    public function test_laravel_strategy_adapter_delegates_to_the_src_strategy_function(): void
+    public function test_native_strategy_adapter_tracks_strategy_state_for_basic_events(): void
     {
         $candles = $this->marketEvents([$this->candle(100.0), $this->candle(101.0)]);
         $context = new StrategyExecutionContext(10000.0, 'units', 1.0);
-        [$expected, $expectedState] = $this->runMain($candles, $context);
         $generator = (new Strategy)->execute($candles, $context);
         $actual = iterator_to_array($generator, false);
 
-        $this->assertEquals($expected, $actual);
-        $this->assertSame($expectedState, $generator->getReturn());
+        $this->assertCount(2 * count(IntrabarPhase::cases()), $actual);
+        $this->assertContainsOnlyInstancesOf(StrategyDecision::class, $actual);
+        $this->assertSame([100.0, 101.0], $generator->getReturn()['completedCloses']);
+        $this->assertTrue($generator->getReturn()['historyInitialized']);
     }
 
     public function test_it_emits_long_after_bullish_ema_cross_above_sma_200_with_two_to_one_reward(): void
@@ -80,10 +70,7 @@ class MainStrategyTest extends TestCase
         $closeEventIndex = $this->eventIndex(200, IntrabarPhase::Close);
         array_splice($events, $closeEventIndex + 1, 0, [$events[$closeEventIndex]]);
 
-        [$decisions] = $this->runMain(
-            $events,
-            new StrategyExecutionContext(10000.0, 'units', 1.0),
-        );
+        [$decisions] = $this->runStrategy($events, new StrategyExecutionContext(10000.0, 'units', 1.0));
 
         $this->assertSame(StrategySignal::None, $decisions[$closeEventIndex + 1]->signal);
         $this->assertSame(
@@ -92,27 +79,38 @@ class MainStrategyTest extends TestCase
         );
     }
 
-    public function test_main_returns_a_decision_and_state_for_a_single_current_event(): void
+    public function test_native_adapter_returns_a_decision_and_state_for_a_single_current_event(): void
     {
         $candles = [...array_fill(0, 200, $this->candle(100.0)), $this->candle(130.0)];
         $events = $this->marketEvents($candles);
         $context = new StrategyExecutionContext(10000.0, 'units', 1.0);
-        $result = main($events[0], $context);
+        $generator = (new Strategy)->execute([$events[0]], $context);
+        $decisions = iterator_to_array($generator, false);
 
-        $this->assertSame(StrategySignal::None, $result->decision->signal);
-        $this->assertIsArray($result->state);
+        $this->assertSame(StrategySignal::None, $decisions[0]->signal);
+        $this->assertIsArray($generator->getReturn());
     }
 
     public function test_it_accepts_and_returns_state_for_the_next_calculation(): void
     {
         $context = new StrategyExecutionContext(10000.0, 'units', 1.0);
         $events = $this->marketEvents([$this->candle(100.0), $this->candle(101.0)]);
-        [, $state] = $this->runMain(array_slice($events, 0, count(IntrabarPhase::cases())), $context);
-
-        [, $nextState] = $this->runMain(array_slice($events, count(IntrabarPhase::cases())), $context, $state);
+        [, $state] = $this->runStrategy(array_slice($events, 0, count(IntrabarPhase::cases())), $context);
+        [$expected] = $this->runStrategy(
+            array_slice($events, count(IntrabarPhase::cases())),
+            $context,
+            $state,
+        );
+        $generator = (new Strategy)->execute(
+            array_slice($events, count(IntrabarPhase::cases())),
+            $context,
+            $state,
+        );
+        $actual = iterator_to_array($generator, false);
 
         $this->assertSame([100.0], $state['completedCloses']);
-        $this->assertSame([100.0, 101.0], $nextState['completedCloses']);
+        $this->assertEquals($expected, $actual);
+        $this->assertSame([100.0, 101.0], $generator->getReturn()['completedCloses']);
     }
 
     public function test_it_emits_short_after_bearish_ema_cross_below_sma_200_with_two_to_one_reward(): void
@@ -354,16 +352,12 @@ class MainStrategyTest extends TestCase
      * @param  array<string, mixed>|null  $state
      * @return array{list<StrategyDecision>, array<string, mixed>}
      */
-    private function runMain(iterable $events, StrategyExecutionContext $context, ?array $state = null): array
+    private function runStrategy(iterable $events, StrategyExecutionContext $context, ?array $state = null): array
     {
-        $decisions = [];
-        foreach ($events as $event) {
-            $result = main($event, $context, $state);
-            $decisions[] = $result->decision;
-            $state = $result->state;
-        }
+        $generator = (new Strategy)->execute($events, $context, $state);
+        $decisions = iterator_to_array($generator, false);
 
-        return [$decisions, $state ?? []];
+        return [$decisions, $generator->getReturn()];
     }
 
     /**

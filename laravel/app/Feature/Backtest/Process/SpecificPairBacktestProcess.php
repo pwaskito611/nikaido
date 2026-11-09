@@ -20,6 +20,7 @@ use App\Feature\Backtest\Execution\SlippageCalculator;
 use App\Feature\MarketPairs\Data\CfdContractSpecification;
 use App\Feature\MarketPairs\Data\MarketPairMarketData;
 use App\Feature\MarketPrice\Model\MarketPrice;
+use App\Platform\Native\NativeKernel;
 use App\Platform\Strategy\Strategy;
 use ArrayIterator;
 use Exact\Collection\Vec;
@@ -50,12 +51,16 @@ class SpecificPairBacktestProcess
 
     private readonly BuildIntrabarSimulationEventsProcess $buildIntrabarEvents;
 
+    private readonly NativeKernel $native;
+
     public function __construct(
         private readonly Strategy $strategy,
         ?BuildIntrabarSimulationEventsProcess $buildIntrabarEvents = null,
+        ?NativeKernel $native = null,
     ) {
-        $this->partialFill = new PartialFill;
-        $this->tradeCostCalculator = new TradeCostCalculator;
+        $this->native = $native ?? new NativeKernel;
+        $this->partialFill = new PartialFill($this->native);
+        $this->tradeCostCalculator = new TradeCostCalculator($this->native);
         $this->buildIntrabarEvents = $buildIntrabarEvents ?? new BuildIntrabarSimulationEventsProcess;
     }
 
@@ -146,7 +151,7 @@ class SpecificPairBacktestProcess
         $currentCapital = $config->initialCapital;
         $cashFlowHistory = [];
         $processedCashFlows = [];
-        $slippageCalculator = new SlippageCalculator($config->slippage);
+        $slippageCalculator = new SlippageCalculator($config->slippage, $this->native);
         $decisionIterator = $this->decisionIterator($decisions);
         $decisionIterator->rewind();
         $eventIndex = 0;
@@ -395,6 +400,13 @@ class SpecificPairBacktestProcess
                                 $notionalDays,
                             );
                         }
+                        $grossProfitLoss = $this->native->backtestRealizedProfitLoss(
+                            $order->entryPrice,
+                            $exitPrice,
+                            $fillQuantity,
+                            $order->pnlMultiplier,
+                            $order->signal === StrategySignal::Long->value,
+                        );
                         $fillProfitLoss = $order->recordExitFill(
                             $fillQuantity,
                             $exitPrice,
@@ -402,6 +414,7 @@ class SpecificPairBacktestProcess
                             $priceSource,
                             $closeReason,
                             $exitCosts,
+                            $grossProfitLoss,
                         );
                         $currentCapital = (float) Number::of($currentCapital)
                             ->add($fillProfitLoss)
@@ -579,22 +592,25 @@ class SpecificPairBacktestProcess
             throw new UnexpectedValueException('Cannot size an order when entry and stop-loss prices are equal.');
         }
 
-        $quantityStep = $contractSpecification->quantityStep;
-        $strategyQuantity = (float) $decision->quantity;
-        $strategyQuantity = round(floor(($strategyQuantity + $quantityStep * 1.0e-9) / $quantityStep) * $quantityStep, 12);
-        if ($strategyQuantity < $contractSpecification->minimumQuantity) {
-            $rejectionReason = 'below_minimum_quantity';
+        $positionMultiplier = $quantityUnit === 'units' ? 1.0 : (float) $configuredQuantityMultiplier;
+        $preparedEntry = $this->native->prepareBacktestEntry(
+            (float) $decision->quantity,
+            $contractSpecification->quantityStep,
+            $contractSpecification->minimumQuantity,
+            $positionMultiplier,
+            $contractSpecification->pnlPerPriceUnit(),
+            $requestedEntryPrice,
+            $decision->stopLoss,
+        );
+        if ($preparedEntry['rejectionReason'] !== null) {
+            $rejectionReason = $preparedEntry['rejectionReason'];
 
             return Pair::of(Option::none(), $capital);
         }
-        $positionMultiplier = $quantityUnit === 'units' ? 1.0 : (float) $configuredQuantityMultiplier;
-        $pnlMultiplier = $contractSpecification->pnlPerPriceUnit() / $positionMultiplier;
-        $requestedPositionSize = Number::of($strategyQuantity)->mul($positionMultiplier);
-        $riskAmount = Number::of($requestedEntryPrice)
-            ->sub($decision->stopLoss)
-            ->abs()
-            ->mul($requestedPositionSize)
-            ->mul($pnlMultiplier);
+
+        $strategyQuantity = $preparedEntry['strategyQuantity'];
+        $requestedPositionSize = $preparedEntry['requestedPositionSize'];
+        $pnlMultiplier = $preparedEntry['pnlMultiplier'];
         $order = new BacktestOrderHistoryEntry(
             id: $id,
             signal: $decision->signal->value,
@@ -607,9 +623,9 @@ class SpecificPairBacktestProcess
             quantityUnit: $quantityUnit,
             quantityMultiplier: $positionMultiplier,
             pnlMultiplier: $pnlMultiplier,
-            requestedRiskAmount: (float) $riskAmount->value(),
+            requestedRiskAmount: $preparedEntry['requestedRiskAmount'],
             positionSize: 0.0,
-            requestedPositionSize: (float) $requestedPositionSize->value(),
+            requestedPositionSize: $requestedPositionSize,
             capitalAtOpen: $capital,
             requestedEntryPrice: $decision->limitPrice,
             decisionDate: $decisionDate,
@@ -636,12 +652,14 @@ class SpecificPairBacktestProcess
                     : max($decision->limitPrice, $entryPrice);
             }
         }
-        $requiredMargin = $contractSpecification->marginFor(
-            (float) $requestedPositionSize->value(),
+        $margin = $this->native->checkBacktestInitialMargin(
+            $requestedPositionSize,
             $entryPrice,
+            $contractSpecification->initialMarginRate,
+            $capital,
         );
-        $order->requestedInitialMargin = $requiredMargin;
-        if ($requiredMargin > $capital) {
+        $order->requestedInitialMargin = $margin['requiredInitialMargin'];
+        if (! $margin['hasSufficientCapital']) {
             $rejectionReason = 'insufficient_initial_margin';
 
             return Pair::of(Option::none(), $capital);
@@ -664,26 +682,11 @@ class SpecificPairBacktestProcess
             return null;
         }
 
-        $volume = $candle->volume;
-        if ($volume === null) {
-            return 0.0;
-        }
-        if (! is_numeric($volume) || ! is_finite((float) $volume) || (float) $volume < 0) {
-            throw new UnexpectedValueException('Volume-based partial fills require finite, non-negative candle volume.');
-        }
-        if ($candle->volume_type === 'tick') {
-            throw new UnexpectedValueException('Tick volume is not traded quantity and cannot be used for volume-based partial fills.');
-        }
-        if ($candle->volume_type === null) {
-            return 0.0;
-        }
-        if ($candle->volume_type !== 'traded') {
-            throw new UnexpectedValueException("Unsupported candle volume type: {$candle->volume_type}.");
-        }
-
-        return (float) Number::of((string) $volume)
-            ->mul($config->partialFill->maxParticipationRate)
-            ->value();
+        return $this->native->backtestCandleCapacity(
+            $candle->volume,
+            $candle->volume_type,
+            $config->partialFill->maxParticipationRate,
+        );
     }
 
     private function fillQuantity(
@@ -774,27 +777,30 @@ class SpecificPairBacktestProcess
             return [];
         }
 
-        $costs = [];
         $tradeQuantity = (float) Number::of($positionQuantity)->div($order->quantityMultiplier)->value();
         $transactionValue = (float) Number::of($positionQuantity)
             ->mul($price)
             ->value();
+        $components = $config->tradeCosts->components();
+        $chargePerOrder = [];
+        $applies = [];
         foreach (['commission', 'exchange_fee', 'clearing_fee', 'regulatory_fee', 'transaction_tax'] as $name) {
-            $component = $config->tradeCosts->components()[$name];
-            if ($component->appliesTo !== 'both' && $component->appliesTo !== $side) {
-                $costs[$name] = 0.0;
-
-                continue;
-            }
+            $component = $components[$name];
+            $applies[$name] = $component->appliesTo === 'both' || $component->appliesTo === $side;
             $isOrderCost = $component->method !== 'per_order'
                 || ! $order->orderCostAlreadyCharged($name, $side);
-            $costs[$name] = $this->tradeCostCalculator->transaction(
-                $component,
-                $tradeQuantity,
-                $transactionValue,
-                $isOrderCost,
-            );
-            if ($component->enabled && $component->method === 'per_order' && $isOrderCost) {
+            $chargePerOrder[$name] = $isOrderCost;
+        }
+        $costs = $this->tradeCostCalculator->transactions(
+            array_intersect_key($components, $applies),
+            $chargePerOrder,
+            $applies,
+            $tradeQuantity,
+            $transactionValue,
+        );
+        foreach (['commission', 'exchange_fee', 'clearing_fee', 'regulatory_fee', 'transaction_tax'] as $name) {
+            $component = $components[$name];
+            if ($applies[$name] && $component->enabled && $component->method === 'per_order' && $chargePerOrder[$name]) {
                 $order->markOrderCostCharged($name, $side);
             }
         }
@@ -929,21 +935,12 @@ class SpecificPairBacktestProcess
 
     private function getPriceExitReason(BacktestOrderHistoryEntry $order, MarketPrice $candle): ?string
     {
-        $isLong = $order->signal === StrategySignal::Long->value;
-        $point = $this->observedIntrabarPrice($candle, $isLong ? 'bid' : 'ask')->first()->getOrNull();
-        if ($point === null) {
-            return null;
-        }
-
-        if ($isLong ? $point <= $order->stopLoss : $point >= $order->stopLoss) {
-            return 'stop_loss';
-        }
-
-        if ($isLong ? $point >= $order->takeProfit : $point <= $order->takeProfit) {
-            return 'take_profit';
-        }
-
-        return null;
+        return $this->native->resolveBacktestExit(
+            $candle,
+            StrategySignal::from($order->signal),
+            $order->stopLoss,
+            $order->takeProfit,
+        )['reason'];
     }
 
     /**
@@ -951,15 +948,15 @@ class SpecificPairBacktestProcess
      */
     private function closePrice(BacktestOrderHistoryEntry $order, MarketPrice $candle, string $reason): Pair
     {
-        if ($reason === 'stop_loss') {
-            return Pair::of(Option::some($order->stopLoss), 'stop_loss');
-        }
+        $resolution = $this->native->resolveBacktestExit(
+            $candle,
+            StrategySignal::from($order->signal),
+            $order->stopLoss,
+            $order->takeProfit,
+            $reason,
+        );
 
-        if ($reason === 'take_profit') {
-            return Pair::of(Option::some($order->takeProfit), 'take_profit');
-        }
-
-        return $this->marketOpenPrice($order, $candle);
+        return Pair::of(Option::from($resolution['price']), $resolution['priceSource'] ?? $reason);
     }
 
     /**

@@ -30,6 +30,8 @@ php artisan test --compact
 The command runs both configured suites. A successful exit status and a
 passing PHPUnit summary indicate that the executed tests passed; a partial run
 or a filtered test is not evidence that the full suite passed.
+Run `php artisan nikaido:setup` first on a fresh checkout to compile and validate
+the native library required by backtest computations.
 
 The Composer script is also available:
 

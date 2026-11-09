@@ -1,8 +1,8 @@
 # Architecture overview
 
 Nikaido keeps Laravel's application modules and Laravel-specific adapters in
-`laravel/app/`. The strategy implementation and its domain types live in
-`src/`, with `src/main.php` exposing the strategy function used by Laravel.
+`laravel/app/`. Strategy boundary types live in `src/`; the built-in strategy
+used by backtests is implemented in the native C++23 engine.
 Framework infrastructure is encapsulated in `laravel/`; Composer and the
 primary environment files remain at the repository root.
 
@@ -11,9 +11,18 @@ primary environment files remain at the repository root.
 | Location | Responsibility |
 |---|---|
 | [`laravel/app/Feature/`](../../laravel/app/Feature/) | Laravel-facing features: controllers, routes, actions, requests, repositories, Eloquent models, jobs, and backtest/evaluation workflows. |
-| [`laravel/app/Platform/Strategy/`](../../laravel/app/Platform/Strategy/) | Laravel adapter that forwards backtest strategy execution to `Nikaido\Strategy\main()`. |
-| [`src/main.php`](../../src/main.php) | Strategy entry function, currently implementing the moving-average-cross decisions; it is not Laravel's bootstrap or a CLI strategy runner. |
-| [`src/Strategy/`](../../src/Strategy/) | Strategy decision, execution-context, and signal types used across the Laravel/strategy boundary. |
+| [`laravel/app/Platform/Strategy/`](../../laravel/app/Platform/Strategy/) | Laravel adapter that marshals each backtest strategy event and current capital to the C++ strategy entry point through the native ABI. |
+| [`src/main.cpp`](../../src/main.cpp) | C++23 built-in strategy entry point; it evaluates a single event and explicit prior state. |
+| [`src/Strategy/`](../../src/Strategy/) | C++ strategy enums and data types consumed by the strategy entry point. |
+| [`native/modules/events-runner/`](../../native/modules/events-runner/) | C++ event-sequence orchestration over the single-event strategy; not yet used by the production backtest path. |
+| [`native/modules/backtest/`](../../native/modules/backtest/) | Native entry sizing, initial-margin check, and exit resolution; the remaining order and capital simulation is still in Laravel. |
+| [`native/modules/evaluation/`](../../native/modules/evaluation/) | Native Monte Carlo simulation kernel; broader evaluation workflows remain in Laravel. |
+| [`native/platform/ffi/`](../../native/platform/ffi/) | Versioned C ABI declarations and native FFI integration. |
+| [`native/shared/`](../../native/shared/) | Small numerical primitives shared by native modules. |
+| [`native/cmake/`](../../native/cmake/) | Shared native compiler and target build configuration. |
+| [`native/third-party/`](../../native/third-party/) | Vendored native dependencies used by concrete kernels. |
+| [`native/CMakeLists.txt`](../../native/CMakeLists.txt) | C++23 build entry point for the native library and module tests. |
+| [`laravel/app/Platform/Strategy/Contracts/`](../../laravel/app/Platform/Strategy/Contracts/) | PHP boundary DTOs used to carry Laravel event/context data to and from the native adapter. |
 | [`laravel/`](../../laravel/) | Laravel bootstrap/configuration, routes, migrations, public entry point, Blade/frontend resources, tests, and framework storage. |
 | [Root `composer.json`](../../composer.json), `composer.lock`, and `phpunit.xml` | The single dependency project, autoload configuration, and test-runner configuration. `vendor/` remains at the root. |
 | [Root `.env.example`](../../.env.example) | Shared environment template; Laravel loads the root `.env` regardless of the current working directory. |
@@ -55,8 +64,10 @@ flowchart LR
     Controller --> Action["Backtest Action"]
     Action --> Process["Specific-pair backtest process"]
     Process --> Adapter["laravel/app/Platform/Strategy"]
-    Adapter --> Main["Nikaido\\Strategy\\main() in src/main.php"]
-    Main --> Adapter
+    Adapter --> Native["Versioned C ABI adapter"]
+    Native --> Strategy["src/main.cpp C++ strategy"]
+    Strategy --> Native
+    Native --> Adapter
     Adapter --> Process
     Process --> Result["Backtest result"]
     Result --> Session["Session / persisted market-type run"]
@@ -65,9 +76,10 @@ flowchart LR
 
 For a single-pair run, the Backtest controller receives the UI submission and
 the Action loads market data before invoking the simulation process. The
-process delegates strategy decisions through the Laravel adapter to
-`src/main.php`, which the adapter calls once per intrabar event while carrying
-strategy state between calls. The result is retained in the browser session
+process delegates each strategy decision through the Laravel adapter to the
+C++23 strategy kernel while carrying an explicit native state buffer between
+intrabar events. Strategy computation lives in `src/main.cpp`; the Laravel
+adapter marshals its PHP boundary DTOs through the C ABI. The result is retained in the browser session
 and displayed by the Evaluation UI.
 Market-type submissions dispatch queued pair jobs; their persisted results
 can be reopened through the same UI. No CLI strategy execution workflow is

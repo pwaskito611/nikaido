@@ -19,6 +19,12 @@
 /laravel/public/storage
 /laravel/storage/*.key
 /laravel/storage/pail
+/native/build*/
+/native/output/*
+!/native/output/.gitkeep
+/native/backtest-engine/build/
+/native/backtest-engine/build-*/
+/native/backtest-engine/output/*
 /vendor
 Homestead.json
 Homestead.yaml

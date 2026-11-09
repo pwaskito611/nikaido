@@ -20,9 +20,10 @@ service. Bring your own historical data and instrument assumptions; see
   fundamental data observations available as of each decision time, helping
   strategies combine market and fundamental context without look-ahead from
   unreleased observations.
-- **Native-code option:** The isolated strategy boundary makes it practical to
-  connect strategy calculations to C/C++ through PHP FFI when the runtime and
-  FFI bridge are configured; a C++ strategy runner is not built in.
+- **Native backtest kernels:** Intrabar interpolation, Monte Carlo simulation,
+  partial-fill arithmetic, transaction-cost calculation, and portfolio event
+  ordering run through the required C++ library and PHP FFI. Strategy logic and
+  the order-state machine remain in PHP; a C++ strategy runner is not built in.
 - **Realistic execution assumptions:** Configure transaction fees and holding
   costs, slippage, limit orders, and partial fills for backtest simulations.
 - **Research and evaluation:** Run single-pair or market-type backtests, then
@@ -44,14 +45,15 @@ repository root.
 
 ```sh
 composer install
-composer run setup
+php artisan nikaido:setup
+npm --prefix laravel install
+npm --prefix laravel run build
 composer run dev
 ```
 
 Administrative Artisan commands remain available from the root, for example:
 
 ```sh
-php artisan migrate
 php artisan test --compact
 ```
 

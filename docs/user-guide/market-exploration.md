@@ -32,10 +32,9 @@ strategy warm-up where available; warm-up candles are not included in the
 displayed chart or requested-period trade summary.
 
 There is no strategy selector or parameter editor on this page. The strategy
-is the same implementation currently wired to the engine in
-[`src/main.php`](../../src/main.php). Its logic and fixed parameters are
-code-configured; see [Strategies](strategies.md) for the current implementation
-and decision contract.
+is the built-in C++23 strategy currently wired to the engine. Its logic and
+fixed parameters are code-configured; see [Strategies](strategies.md) for the
+implementation status and decision contract.
 
 Market Exploration uses the engine's default execution settings: initial
 capital of 10,000, full-day activity, and disabled slippage, partial fills,

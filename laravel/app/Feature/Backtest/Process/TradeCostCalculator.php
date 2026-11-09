@@ -5,53 +5,83 @@ declare(strict_types=1);
 namespace App\Feature\Backtest\Process;
 
 use App\Feature\Backtest\Config\TradeCostComponentConfig;
-use Gauss\Number\Number;
+use App\Platform\Native\NativeKernel;
 use InvalidArgumentException;
 
 final class TradeCostCalculator
 {
+    public function __construct(
+        private readonly ?NativeKernel $native = null,
+    ) {}
+
     public function transaction(
         TradeCostComponentConfig $component,
         float $quantity,
         float $transactionValue,
         bool $chargePerOrder,
     ): float {
-        if (! $component->enabled || ! $chargePerOrder && $component->method === 'per_order') {
-            return 0.0;
+        if (! in_array($component->method, ['per_order', 'transaction_value_percent', 'per_quantity'], true)) {
+            throw new InvalidArgumentException("Unsupported transaction cost method: {$component->method}.");
         }
 
-        $cost = match ($component->method) {
-            'per_order' => Number::of($component->rate),
-            'transaction_value_percent' => Number::of($transactionValue)->mul($component->rate)->div(100),
-            'per_quantity' => Number::of($quantity)->mul($component->rate),
-            default => throw new InvalidArgumentException("Unsupported transaction cost method: {$component->method}."),
-        };
-
-        return $this->finiteCost((float) $cost->value());
+        return ($this->native ?? new NativeKernel)->tradeCosts(
+            [$component],
+            [$chargePerOrder],
+            [true],
+            $quantity,
+            $transactionValue,
+        )[0];
     }
 
     public function holding(
         TradeCostComponentConfig $component,
         float $entryNotionalDays,
     ): float {
-        if (! $component->enabled) {
-            return 0.0;
-        }
         if ($component->method !== 'daily_notional_percent') {
             throw new InvalidArgumentException("Unsupported holding cost method: {$component->method}.");
         }
 
-        $cost = Number::of($entryNotionalDays)->mul($component->rate)->div(100);
-
-        return $this->finiteCost((float) $cost->value());
+        return ($this->native ?? new NativeKernel)->tradeCosts(
+            [$component],
+            [true],
+            [true],
+            0.0,
+            $entryNotionalDays,
+        )[0];
     }
 
-    private function finiteCost(float $cost): float
-    {
-        if (! is_finite($cost) || $cost < 0) {
-            throw new InvalidArgumentException('Calculated trade cost must be finite and non-negative.');
+    /**
+     * @param  array<string, TradeCostComponentConfig>  $components
+     * @param  array<string, bool>  $chargePerOrder
+     * @param  array<string, bool>  $applies
+     * @return array<string, float>
+     */
+    public function transactions(
+        array $components,
+        array $chargePerOrder,
+        array $applies,
+        float $quantity,
+        float $transactionValue,
+    ): array {
+        foreach ($components as $component) {
+            if (! in_array($component->method, ['per_order', 'transaction_value_percent', 'per_quantity'], true)) {
+                throw new InvalidArgumentException("Unsupported transaction cost method: {$component->method}.");
+            }
         }
 
-        return $cost;
+        $names = array_keys($components);
+        $costs = ($this->native ?? new NativeKernel)->tradeCosts(
+            array_values($components),
+            array_values($chargePerOrder),
+            array_values($applies),
+            $quantity,
+            $transactionValue,
+        );
+        $namedCosts = [];
+        foreach ($names as $index => $name) {
+            $namedCosts[$name] = $costs[$index];
+        }
+
+        return $namedCosts;
     }
 }

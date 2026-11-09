@@ -13,6 +13,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 class RunMarketTypeBacktestPairJob implements ShouldQueue
@@ -64,15 +65,36 @@ class RunMarketTypeBacktestPairJob implements ShouldQueue
         $configuration = $pairRun->run->configuration;
         $configuration['market_pair_id'] = $pairRun->pair_id;
         unset($configuration['timeframe_name'], $configuration['capital_mode']);
-        $recordResult->succeed(
-            $pairRun->id,
-            $runBacktest->execute(ConfiguredPairBacktestInput::fromArray($configuration))->toPersistedArray(),
-        );
+        try {
+            $result = $runBacktest->execute(ConfiguredPairBacktestInput::fromArray($configuration));
+        } catch (Throwable $exception) {
+            Log::error('Market-type pair backtest attempt failed.', [
+                'market_type_backtest_run_id' => $pairRun->run_id,
+                'market_type_id' => $pairRun->run->market_type_id,
+                'market_type_name' => $pairRun->run->market_type_name,
+                'pair_run_id' => $pairRun->id,
+                'pair_id' => $pairRun->pair_id,
+                'pair_name' => $pairRun->pair_name,
+                'attempt' => $this->attempts(),
+                'exception_class' => $exception::class,
+                'exception_message' => $exception->getMessage(),
+                'exception' => $exception,
+            ]);
+
+            throw $exception;
+        }
+
+        $recordResult->succeed($pairRun->id, $result->toPersistedArray());
     }
 
     public function failed(Throwable $exception): void
     {
-        report($exception);
+        Log::error('Market-type pair backtest job failed permanently.', [
+            'pair_run_id' => $this->pairRunId,
+            'exception_class' => $exception::class,
+            'exception_message' => $exception->getMessage(),
+            'exception' => $exception,
+        ]);
         app(RecordMarketTypeBacktestPairResultAction::class)->fail($this->pairRunId);
     }
 }

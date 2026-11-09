@@ -11,16 +11,18 @@ use App\Feature\Evaluation\Data\MonteCarloHistogramBin;
 use App\Feature\Evaluation\Data\MonteCarloSimulationMetrics;
 use App\Feature\Evaluation\Data\MonteCarloSimulationResult;
 use App\Feature\Evaluation\Data\MonteCarloTrade;
+use App\Platform\Native\NativeKernel;
 use Exact\Collection\Vec;
 use Exact\Query\Query;
-use Exact\Type\Tuple\Pair;
 use Gauss\Statistics\Statistics;
 use InvalidArgumentException;
-use Random\Engine\Mt19937;
-use Random\Randomizer;
 
 class MonteCarloSimulationProcess
 {
+    public function __construct(
+        private readonly ?NativeKernel $native = null,
+    ) {}
+
     /**
      * @param  Vec<MonteCarloTrade>  $historicalTrades
      */
@@ -50,20 +52,18 @@ class MonteCarloSimulationProcess
             throw new InvalidArgumentException('The requested simulation workload exceeds the supported limit.');
         }
 
-        $randomizer = new Randomizer(
-            new Mt19937($config->randomSeed ?? random_int(0, 2147483647)),
+        [$equities, $drawdowns, $drawdownAmounts] = ($this->native ?? new NativeKernel)->monteCarlo(
+            $historicalTrades,
+            $config->simulationCount,
+            $tradesPerSimulation,
+            $config->method === MonteCarloSimulationConfig::METHOD_SHUFFLE ? 0 : 1,
+            $config->riskModel === MonteCarloSimulationConfig::RISK_MODEL_FIXED_MONETARY_PL ? 0 : 1,
+            $config->initialCapital,
+            $config->randomSeed ?? random_int(0, 2147483647),
         );
-        $finalEquities = Vec::empty();
-        $drawdownsPercent = Vec::empty();
-        $drawdownsAmount = Vec::empty();
-
-        for ($simulation = 0; $simulation < $config->simulationCount; $simulation++) {
-            $sample = $this->sampleTrades($historicalTrades, $tradesPerSimulation, $config->method, $randomizer);
-            $curve = $this->runEquityCurve($sample, $config);
-            $finalEquities = $finalEquities->append($curve->first());
-            $drawdownsPercent = $drawdownsPercent->append($curve->second()->first());
-            $drawdownsAmount = $drawdownsAmount->append($curve->second()->second());
-        }
+        $finalEquities = Vec::fromArray($equities);
+        $drawdownsPercent = Vec::fromArray($drawdowns);
+        $drawdownsAmount = Vec::fromArray($drawdownAmounts);
 
         $sortedFinalEquities = $this->sortedValues($finalEquities);
         $sortedDrawdownsPercent = $this->sortedValues($drawdownsPercent);
@@ -106,67 +106,6 @@ class MonteCarloSimulationProcess
             finalEquityHistogram: $this->histogram($sortedFinalEquities),
             maximumDrawdownPercentHistogram: $this->histogram($sortedDrawdownsPercent),
         );
-    }
-
-    /**
-     * @param  Vec<MonteCarloTrade>  $trades
-     * @return Vec<MonteCarloTrade>
-     */
-    private function sampleTrades(
-        Vec $trades,
-        int $tradesPerSimulation,
-        string $method,
-        Randomizer $randomizer,
-    ): Vec {
-        if ($method === MonteCarloSimulationConfig::METHOD_SHUFFLE) {
-            return Vec::fromArray($randomizer->shuffleArray($trades->toArray()));
-        }
-
-        $sample = Vec::empty();
-        $populationSize = $trades->count();
-        for ($index = 0; $index < $tradesPerSimulation; $index++) {
-            $sample = $sample->append($trades->at($randomizer->getInt(0, $populationSize - 1)));
-        }
-
-        return $sample;
-    }
-
-    /**
-     * @param  Vec<MonteCarloTrade>  $trades
-     * @return Pair<float, Pair<float, float>>
-     */
-    private function runEquityCurve(Vec $trades, MonteCarloSimulationConfig $config): Pair
-    {
-        $equity = $config->initialCapital;
-        $peakEquity = $config->initialCapital;
-        $maximumDrawdownAmount = 0.0;
-        $maximumDrawdownPercent = 0.0;
-
-        foreach ($trades as $trade) {
-            $nextEquity = $config->riskModel === MonteCarloSimulationConfig::RISK_MODEL_FIXED_MONETARY_PL
-                ? $equity + $trade->profitLoss
-                : $equity * (1 + $trade->profitLoss / $trade->capitalAtOpen->getOrElse(0.0));
-            if (! is_finite($nextEquity)) {
-                throw new InvalidArgumentException('Equity overflowed during a simulation.');
-            }
-
-            if ($nextEquity <= 0) {
-                $equity = 0.0;
-                $maximumDrawdownAmount = max($maximumDrawdownAmount, $peakEquity);
-                $maximumDrawdownPercent = max($maximumDrawdownPercent, 100.0);
-
-                break;
-            }
-
-            $equity = $nextEquity;
-            $peakEquity = max($peakEquity, $equity);
-            $drawdownAmount = $peakEquity - $equity;
-            $drawdownPercent = $peakEquity > 0 ? $drawdownAmount / $peakEquity * 100 : 100.0;
-            $maximumDrawdownAmount = max($maximumDrawdownAmount, $drawdownAmount);
-            $maximumDrawdownPercent = max($maximumDrawdownPercent, $drawdownPercent);
-        }
-
-        return Pair::of($equity, Pair::of($maximumDrawdownPercent, $maximumDrawdownAmount));
     }
 
     /**

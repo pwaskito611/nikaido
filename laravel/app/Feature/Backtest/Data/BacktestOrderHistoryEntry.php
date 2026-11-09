@@ -153,14 +153,20 @@ class BacktestOrderHistoryEntry implements JsonSerializable
         string $source,
         string $reason,
         array $tradeCosts = [],
+        ?float $grossProfitLoss = null,
     ): float {
         $requestedQuantity = $this->remainingPositionSize;
         $quantity = min($quantity, $requestedQuantity);
-        $isLong = $this->signal === 'long';
-        $priceMove = $isLong
-            ? Number::of($price)->sub($this->entryPrice)
-            : Number::of($this->entryPrice)->sub($price);
-        $fillProfitLoss = (float) $priceMove->mul($quantity)->mul($this->pnlMultiplier)->value();
+        if ($grossProfitLoss === null) {
+            $priceMove = $this->signal === 'long'
+                ? Number::of($price)->sub($this->entryPrice)
+                : Number::of($this->entryPrice)->sub($price);
+            $grossProfitLoss = (float) $priceMove->mul($quantity)->mul($this->pnlMultiplier)->value();
+        }
+        $fillProfitLoss = $grossProfitLoss;
+        if (! is_finite($fillProfitLoss)) {
+            throw new InvalidArgumentException('Exit fill profit/loss must be finite.');
+        }
         $totalCosts = $this->sumCosts($tradeCosts);
         $netProfitLoss = (float) Number::of($fillProfitLoss)->sub($totalCosts)->value();
         $this->grossRealizedProfitLoss = (float) Number::of($this->grossRealizedProfitLoss)

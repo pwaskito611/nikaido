@@ -7,6 +7,8 @@ assume Linux, the platform required by Nikaido's bundled `nikaido:start` and
 ## Prerequisites
 
 - PHP 8.2 through 8.x (the Composer requirement is `^8.2`) and Composer.
+- CMake, Clang 23 or newer, and the PHP FFI extension. The backtest kernels
+  require the compiled native library; there is no PHP fallback.
 - PHP PDO with the SQLite PDO driver (`pdo_sqlite`) for the default local
   database. The Composer package requirements also need the usual Laravel PHP
   extensions, including OpenSSL, Fileinfo, tokenizer, XML/DOM, and JSON.
@@ -47,14 +49,17 @@ npm --prefix laravel run build
 ```
 
 The Composer create-project lifecycle initializes `.env`, generates the
-application key, creates the default SQLite database file, and runs migrations.
+application key, creates the default SQLite database file, builds the native
+library, and runs migrations through `nikaido:setup`.
 If you select another database, configure its connection in `.env` and run
 `php artisan migrate` after project creation. This setup is intended for local
 development, not production.
 
 For a project cloned from the repository rather than created with Composer,
 run `composer run setup` from the project root. It creates the default SQLite
-file when needed.
+file when needed, builds and validates the native kernels, and runs migrations.
+You can run `php artisan nikaido:setup` directly to repeat the native build and
+database setup after changing C++ code.
 
 ## Database preparation
 

@@ -1,0 +1,134 @@
+cmake_minimum_required(VERSION 3.20)
+project(nikaido_native LANGUAGES CXX)
+
+include(CTest)
+include(cmake/NativeBuild.cmake)
+
+set(NIKAIDO_NATIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/output")
+file(MAKE_DIRECTORY "${NIKAIDO_NATIVE_OUTPUT_DIRECTORY}")
+
+if(NOT DEFINED NIKAIDO_FFI_LIBRARY)
+    set(
+        NIKAIDO_FFI_LIBRARY
+        "${NIKAIDO_NATIVE_OUTPUT_DIRECTORY}/${CMAKE_SHARED_LIBRARY_PREFIX}nikaido_backtest_engine${CMAKE_SHARED_LIBRARY_SUFFIX}"
+    )
+endif()
+
+configure_file(
+    platform/ffi/include/nikaido_native_ffi.h.in
+    "${NIKAIDO_NATIVE_OUTPUT_DIRECTORY}/nikaido_native_ffi.h"
+    @ONLY
+)
+
+add_library(
+    nikaido_native
+    SHARED
+    platform/ffi/src/nikaido_native.cpp
+    modules/backtest/Process/CandleCapacity.cpp
+    modules/backtest/Process/DynamicSlippage.cpp
+    modules/backtest/Process/EntryPreparation.cpp
+    modules/backtest/Process/IntrabarSimulation.cpp
+    modules/backtest/Process/OrderExecution.cpp
+    modules/backtest/Process/PartialFill.cpp
+    modules/backtest/Process/PortfolioEventOrdering.cpp
+    modules/backtest/Process/RealizedProfitLoss.cpp
+    modules/backtest/Process/SlippagePrice.cpp
+    modules/backtest/Process/TradeCosts.cpp
+    modules/events-runner/Process/EventsRunner.cpp
+    modules/evaluation/Process/MonteCarlo.cpp
+    ../src/main.cpp
+    ../src/Strategy/FixedPoint.cpp
+    ../src/Strategy/Indicators.cpp
+    ../src/Strategy/RiskSizing.cpp
+    ../src/Strategy/ffi.cpp
+)
+target_compile_features(nikaido_native PRIVATE cxx_std_23)
+target_include_directories(nikaido_native
+    PUBLIC platform/ffi/include
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/third-party/cpp-linq/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src"
+)
+nikaido_configure_cpp_target(nikaido_native)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(nikaido_native PRIVATE -fvisibility=hidden)
+endif()
+set_target_properties(nikaido_native PROPERTIES
+    OUTPUT_NAME nikaido_backtest_engine
+    LIBRARY_OUTPUT_DIRECTORY "${NIKAIDO_NATIVE_OUTPUT_DIRECTORY}"
+)
+
+if(BUILD_TESTING)
+    add_executable(
+        nikaido_native_ffi_tests
+        platform/ffi/tests/native_ffi_tests.cpp
+        ../src/main.cpp
+        ../src/Strategy/FixedPoint.cpp
+        ../src/Strategy/Indicators.cpp
+        ../src/Strategy/RiskSizing.cpp
+        modules/events-runner/Process/EventsRunner.cpp
+    )
+    nikaido_configure_cpp_target(nikaido_native_ffi_tests)
+    target_include_directories(nikaido_native_ffi_tests
+        PRIVATE
+            platform/ffi/include
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../src"
+    )
+    target_link_libraries(nikaido_native_ffi_tests PRIVATE nikaido_native)
+    add_test(NAME nikaido_native_ffi_tests COMMAND nikaido_native_ffi_tests)
+
+    add_executable(
+        nikaido_backtest_tests
+        modules/backtest/tests/backtest_execution_tests.cpp
+        modules/backtest/Process/CandleCapacity.cpp
+        modules/backtest/Process/DynamicSlippage.cpp
+        modules/backtest/Process/EntryPreparation.cpp
+        modules/backtest/Process/IntrabarSimulation.cpp
+        modules/backtest/Process/OrderExecution.cpp
+        modules/backtest/Process/PartialFill.cpp
+        modules/backtest/Process/PortfolioEventOrdering.cpp
+        modules/backtest/Process/RealizedProfitLoss.cpp
+        modules/backtest/Process/SlippagePrice.cpp
+        modules/backtest/Process/TradeCosts.cpp
+    )
+    nikaido_configure_cpp_target(nikaido_backtest_tests)
+    target_include_directories(nikaido_backtest_tests
+        PRIVATE
+            platform/ffi/include
+            "${CMAKE_CURRENT_SOURCE_DIR}/third-party/cpp-linq/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    add_test(NAME nikaido_backtest_tests COMMAND nikaido_backtest_tests)
+
+    add_executable(
+        nikaido_evaluation_tests
+        modules/evaluation/tests/monte_carlo_tests.cpp
+        modules/evaluation/Process/MonteCarlo.cpp
+    )
+    nikaido_configure_cpp_target(nikaido_evaluation_tests)
+    target_include_directories(nikaido_evaluation_tests
+        PRIVATE
+            platform/ffi/include
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    add_test(NAME nikaido_evaluation_tests COMMAND nikaido_evaluation_tests)
+
+    add_executable(
+        nikaido_events_runner_tests
+        modules/events-runner/tests/events_runner_tests.cpp
+        modules/events-runner/Process/EventsRunner.cpp
+        ../src/main.cpp
+        ../src/Strategy/FixedPoint.cpp
+        ../src/Strategy/Indicators.cpp
+        ../src/Strategy/RiskSizing.cpp
+    )
+    nikaido_configure_cpp_target(nikaido_events_runner_tests)
+    target_include_directories(nikaido_events_runner_tests
+        PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../src"
+    )
+    add_test(NAME nikaido_events_runner_tests COMMAND nikaido_events_runner_tests)
+endif()

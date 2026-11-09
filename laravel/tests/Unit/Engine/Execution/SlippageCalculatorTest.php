@@ -10,7 +10,7 @@ use App\Feature\Backtest\Config\SlippageDistribution;
 use App\Feature\Backtest\Config\SlippageMode;
 use App\Feature\Backtest\Execution\SlippageCalculator;
 use App\Feature\MarketPrice\Model\MarketPrice;
-use PHPUnit\Framework\TestCase;
+use Tests\TestCase;
 use UnexpectedValueException;
 
 class SlippageCalculatorTest extends TestCase

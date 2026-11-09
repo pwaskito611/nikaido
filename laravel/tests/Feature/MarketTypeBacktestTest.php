@@ -27,6 +27,7 @@ use Exact\Collection\Vec;
 use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Log;
 use Mockery;
 use RuntimeException;
 use Tests\TestCase;
@@ -456,7 +457,15 @@ class MarketTypeBacktestTest extends TestCase
         $this->assertSame('running', $run->fresh()->status);
         $this->assertNull($run->fresh()->completed_at);
 
-        (new RunMarketTypeBacktestPairJob($pairRuns[1]->id))->failed(new RuntimeException('sensitive internal detail'));
+        Log::spy();
+        $exception = new RuntimeException('pair calculation failed');
+        (new RunMarketTypeBacktestPairJob($pairRuns[1]->id))->failed($exception);
+        Log::shouldHaveReceived('error')->once()->with(
+            'Market-type pair backtest job failed permanently.',
+            Mockery::on(static fn (array $context): bool => $context['pair_run_id'] === $pairRuns[1]->id
+                && $context['exception_class'] === RuntimeException::class
+                && $context['exception_message'] === 'pair calculation failed'),
+        );
 
         $this->assertSame('completed_with_failures', $run->fresh()->status);
         $this->assertSame(1, $run->pairRuns()->where('status', 'succeeded')->count());
@@ -464,6 +473,46 @@ class MarketTypeBacktestTest extends TestCase
         $this->assertSame(
             'Backtest failed. Check application logs for details.',
             $run->pairRuns()->where('status', 'failed')->value('failure_message'),
+        );
+    }
+
+    public function test_pair_job_logs_pair_and_category_context_on_backtest_exception(): void
+    {
+        $type = MarketType::create(['name' => 'Forex']);
+        $timeframe = TimeframeType::create(['name' => '1h']);
+        $pair = $this->createPairWithPrice($type, 'GBP', 'USD', $timeframe, '2026-10-10 10:00:00');
+        $run = $this->createRun($pair);
+        $pairRun = $run->pairRuns()->firstOrFail();
+        $exception = new RuntimeException('pair calculation failed');
+        $specificBacktest = Mockery::mock(RunConfiguredPairBacktestAction::class);
+        $specificBacktest->shouldReceive('execute')
+            ->once()
+            ->with(Mockery::type(ConfiguredPairBacktestInput::class))
+            ->andThrow($exception);
+
+        Log::spy();
+        try {
+            (new RunMarketTypeBacktestPairJob($pairRun->id))->handle(
+                $specificBacktest,
+                app(RecordMarketTypeBacktestPairResultAction::class),
+                app(MarketTypeBacktestRunRepository::class),
+            );
+            $this->fail('The pair backtest exception should be rethrown for queue retry handling.');
+        } catch (RuntimeException $caught) {
+            $this->assertSame($exception, $caught);
+        }
+
+        Log::shouldHaveReceived('error')->once()->with(
+            'Market-type pair backtest attempt failed.',
+            Mockery::on(static fn (array $context): bool => $context['market_type_backtest_run_id'] === $run->id
+                && $context['market_type_id'] === $type->id
+                && $context['market_type_name'] === 'Forex'
+                && $context['pair_run_id'] === $pairRun->id
+                && $context['pair_id'] === $pair->id
+                && $context['pair_name'] === 'GBP/USD'
+                && $context['attempt'] === 1
+                && $context['exception_class'] === RuntimeException::class
+                && $context['exception_message'] === 'pair calculation failed'),
         );
     }
 

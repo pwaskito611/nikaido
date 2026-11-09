@@ -6,10 +6,12 @@ The Workbench does not currently offer a strategy selector, plugin registry,
 discovery mechanism, or strategy-parameter form. A backtest receives the
 `App\Platform\Strategy\Strategy` service injected into
 [`SpecificPairBacktestProcess`](../../laravel/app/Feature/Backtest/Process/SpecificPairBacktestProcess.php).
-That service delegates to
-[`main()`](../../src/main.php), the strategy function currently used by the
-application. Its parameters
-are code constants, not per-run settings:
+It evaluates the built-in strategy through
+[`src/main.cpp`](../../src/main.cpp) using the versioned native ABI.
+Strategy computation exists only in C++; PHP
+provides the event/context boundary types and the Laravel FFI adapter, with no
+PHP strategy implementation or fallback. The current strategy parameters are
+code constants, not per-run settings:
 
 - Fast EMA: 20 closes
 - Slow EMA: 50 closes
@@ -25,68 +27,52 @@ the completed candles before its current candle as history.
 ## Execution flow and decision contract
 
 The process supplies the Laravel adapter an ordered iterable of
-[`StrategyMarketEvent`](../../src/Strategy/Models/StrategyMarketEvent.php)
+[`StrategyMarketEvent`](../../laravel/app/Platform/Strategy/Contracts/Models/StrategyMarketEvent.php)
 objects and a
-[`StrategyExecutionContext`](../../src/Strategy/Models/StrategyExecutionContext.php).
-The adapter calls `main()` separately for each event and passes along the
-strategy state returned by the previous call.
+[`StrategyExecutionContext`](../../laravel/app/Platform/Strategy/Contracts/Models/StrategyExecutionContext.php).
+The adapter passes each event and the latest capital through the strategy ABI
+adapter to `src/main.cpp`. C++ evaluates the event, updates an explicit state buffer, and
+returns one decision, which the adapter yields to the process.
 Each event has `previousCandles` (`Vec<MarketPrice>`) and a `currentBar`
-([`IntrabarPricePoint`](../../src/Strategy/Models/IntrabarPricePoint.php)) with
+([`IntrabarPricePoint`](../../laravel/app/Platform/Strategy/Contracts/Models/IntrabarPricePoint.php)) with
 timestamp, phase, current price, optional bid/ask, simulated segment volume,
 cumulative volume, and volume type. A bullish path is `Open → Low → MidLow →
 Midpoint → MidHigh → High → Close`; a bearish candle reverses the extremes:
 `Open → High → MidHigh → Midpoint → MidLow → Low → Close`.
-`main()` receives only the current event, the prepared context, and optional
-strategy state. It cannot access later events and returns a
-[`StrategyExecutionResult`](../../src/Strategy/Models/StrategyExecutionResult.php)
-containing that event's
-[`StrategyDecision`](../../src/Strategy/Models/StrategyDecision.php) and the
-updated state. The adapter yields one decision per event to the backtest process.
+The C++ strategy entry receives only the current event, the prepared context, and
+its explicit prior state. It cannot access later events and returns the
+one [`StrategyDecision`](../../laravel/app/Platform/Strategy/Contracts/Models/StrategyDecision.php) and
+updated state through the adapter's generator contract. Strategy calculations
+happen in native code.
 
-[`src/main.php`](../../src/main.php) contains an illustrative moving-average
-strategy, not a required strategy for the application. Replace its logic and
-adjust the `src/` structure to fit your strategy while preserving the
-single-event entry point `main(StrategyMarketEvent $event,
-StrategyExecutionContext $context, ?array $state = null)`.
-`main()` emits `None` unless `currentBar->phase` is `Open`; it may still update
-its strategy state at later phases.
+The moving-average-cross strategy is implemented in C++ for the normal
+backtest path. When changing it, update the native strategy, its C ABI tests,
+and adapter tests. Preserve the single-event strategy contract: it emits
+`None` unless `currentBar->phase` is `Open`; it may still update strategy state
+at later phases.
 
 The optional `$state` argument is a checkpoint for the strategy's own
-calculation. For the example strategy it contains the fast and slow EMA,
-rolling completed closes, whether candle history has been initialized, a
-signal waiting for the next candle's open, and timestamps used to prevent
-duplicate close processing. It is not the engine's order/position state;
+calculation. It contains the fast and slow EMA, rolling completed closes,
+whether candle history has been initialized, a signal waiting for the next
+candle's open, and timestamps used to prevent duplicate close processing. It
+is not the engine's order/position state;
 `StrategyExecutionContext` remains the source for run context such as current
 capital.
 
 The Laravel adapter is a generator, so its final state is available after the
-generator has been consumed to completion. For direct calls, pass each result's
-state into the next `main()` call:
+generator has been consumed to completion. It manages native per-event state
+handoff for the ordered event stream. A caller may pass the returned state to
+a later adapter invocation to resume a segment, but the normal backtest flow
+does not checkpoint state across separate runs. A new run initializes from the
+event's completed-candle history.
 
-```php
-$state = null;
-
-foreach ($events as $event) {
-    $result = \Nikaido\Strategy\main($event, $context, $state);
-    $decision = $result->decision;
-    $state = $result->state;
-}
-```
-
-In the normal backtest flow, the adapter manages this per-event state handoff
-for the ordered event stream. It does not automatically checkpoint and resume
-strategy state across separate backtest runs. A new run can omit `$state` and
-let the strategy initialize itself from the completed-candle history in its
-events.
-
-Completed-candle history and its rolling close series use Exact `Query` and
-`Vec` operations. EMA calculations use Gauss `Number` with its native-float
-backend, and the 200-period moving average explicitly disables BCMath precision
-through Gauss. This trades decimal exactness for float arithmetic in the
-strategy's time-series indicators. Position-risk calculations remain separate
-from those indicators. Volume is divided equally across the seven simulated
-points; its sum remains the source candle's volume. This is an assumption, not
-observed tick-by-tick volume.
+The native strategy represents prices, quantities, money, and rolling closes
+as fixed-point `int64_t` values at scale `1e8`, with half-away-from-zero
+quantization. FFI boundary values are converted to and from that fixed-point
+representation. Position-risk calculations are part of the native strategy
+step. Volume is divided equally across the seven simulated points; its sum
+remains the source candle's volume. This is an assumption, not observed
+tick-by-tick volume.
 
 The signal is a `StrategySignal` enum: `Long`, `Short`, `None`, or `Close`.
 An entry (`Long` or `Short`) must supply a positive quantity and both a stop
@@ -116,7 +102,7 @@ passes that same object to the strategy for the run. Its fields are:
 The context does not carry every backtest setting. Date range, active schedule,
 slippage, partial-fill rules, trade costs, and execution behavior remain owned
 by the backtest engine. Related series are represented by a
-[`RelatedMarketPairData`](../../src/Strategy/Models/RelatedMarketPairData.php)
+[`RelatedMarketPairData`](../../laravel/app/Platform/Strategy/Contracts/Models/RelatedMarketPairData.php)
 with `marketPairId`, `base`, `quote`, `timeframeTypeId`,
 `candlesByTimestamp`, and `candleAt($timestamp)`. The map key is the related
 market pair ID, not its symbol or timeframe. A pair configured at another
@@ -154,12 +140,13 @@ Market-type runs process each pair independently, then optionally synchronize
 risk and initial-margin allocation across pair results.
 
 The context makes related data available; it does not automatically combine,
-align, or apply that data to strategy decisions. The example `main()` updates
+align, or apply that data to strategy decisions. The built-in strategy updates
 its moving averages only at `Close`, then holds a qualifying signal for the
-next candle's `Open`. It returns `None` at the intermediate phases. To use related
-series, add explicit logic to your strategy and handle `null` lookups when
-observations do not share an exact timestamp. Each pair can be configured with
-one related timeframe; related data is never forward-filled or resampled.
+next candle's `Open`. It returns `None` at the intermediate phases. The current
+native strategy ABI does not marshal related candles, fundamentals, or news;
+adding decisions based on those sources requires extending the C++ input
+contract and the PHP FFI adapter. Each pair can be configured
+with one related timeframe; related data is never forward-filled or resampled.
 See [Market data](market-data.md#related-market-pair-data) for configuration
 and data-loading behavior.
 
@@ -242,10 +229,11 @@ engine does not automatically alter orders or P/L based on them. See the
 
 For an application backtest, the loader reads the configured data before the
 adapter receives ordered `StrategyMarketEvent` values, with one event per
-intrabar price point. The adapter invokes `main()` once for each event and
-passes the resulting decision to the process. Strategy code in `src/main.php`
-should not query Eloquent models or repositories. Context lookups use preloaded
-data, so they do not issue database queries per event.
+intrabar price point. The adapter invokes the C++ strategy step once for each
+event and passes its decision to the process. Strategy code should not query
+Eloquent models or repositories. Context data is loaded before simulation;
+however, the native strategy input currently includes only the event values,
+current capital, and P/L multiplier.
 
 | Workbench setting | Data supplied to the strategy |
 |---|---|
@@ -255,47 +243,32 @@ data, so they do not issue database queries per event.
 | News items linked to the primary pair | Articles known by each candle timestamp, accessed through `$context->news()`. |
 
 Related candle series and Fundamental observations do not produce additional
-decisions. `main()` returns one decision per intrabar event for the primary
-pair, wrapped with the updated strategy state. Relationship behavior and
-timestamp limitations are described in
+decisions. The native adapter returns one decision per intrabar event for the
+primary pair, with updated strategy state. Relationship behavior and timestamp
+limitations are described in
 [Market data](market-data.md) and
 [Backtesting fundamentals](../concepts/backtesting-fundamentals.md).
 
-For a unit test, call the pure strategy entry point once per in-memory event
-fixture and pass its state forward; no database setup is needed:
-
-```php
-$state = null;
-$result = \Nikaido\Strategy\main($fixtureEvent, $fixtureContext, $state ?? null);
-$decision = $result->decision;
-$state = $result->state;
-```
-
-The application adapter and backtest process supply these arguments during a
-real run. A missing or non-finite close in completed history is rejected by
-`src/main.php`, and fewer than 200 closes produce `None` decisions with the
-current example strategy.
+Test strategy rules in `native/platform/ffi/tests/` through the C ABI, and
+test event/state conversion in the Laravel native adapter tests. No database
+setup is needed for either kind of unit test. A missing or non-finite close in
+completed history is rejected by the native kernel, and fewer than 200 closes
+produce `None` decisions with the current strategy.
 
 ## Performance and native acceleration
 
-For strategies with large numerical loops or expensive calculations, first
-profile a representative backtest and identify the part that dominates total
-runtime. Prefer algorithmic improvements, avoiding repeated work, or batching
-calculations in PHP when those address the bottleneck. A complex set of
-business rules alone is not a reason to use native code.
+The built-in strategy calculations now run in C++23 through the versioned FFI
+ABI. The adapter calls once per intrabar event because decisions depend on
+capital updated by the preceding PHP order-simulation step. Keep each event
+call small and explicit; when porting order simulation, move event
+orchestration into a native batch operation so the engine does not make
+unnecessary per-event FFI transitions.
 
-If profiling still shows a CPU-bound numerical kernel dominating runtime,
-consider implementing that isolated kernel in C++ and calling it through FFI.
-Keep strategy orchestration, context access, validation, and construction of
-`StrategyDecision` objects in PHP. Use a narrow C-compatible interface and
-make coarse calls that pass a whole series or batch; calling across FFI once
-per value or candle can make data-copying overhead outweigh the computation.
-
-Before adopting it, compare end-to-end runtime and memory against the PHP
-implementation, including conversion and copy costs. Check native output
-against deterministic fixtures for candle ordering, warm-up behavior, and
-one decision per primary candle. Plan for building and shipping the library,
-the PHP FFI extension, and the `ffi.enable` restrictions of the target SAPI.
+Continue checking end-to-end runtime and memory, including conversion and copy
+costs. Cover candle ordering, warm-up behavior, decisions, and state in native
+tests and verify their PHP boundary mapping in adapter tests. Plan for building
+and shipping the library, the PHP FFI extension, and the `ffi.enable`
+restrictions of the target SAPI.
 See [C++ and PHP FFI for research and production](../reference/php-research-ecosystem.md#c-mathematical-ecosystem-and-php-ffi-for-research-and-production)
 for the integration, safety, and deployment trade-offs.
 
@@ -308,8 +281,7 @@ backtests execute, update the existing strategy wiring/implementation and add
 tests around the decision rules and the backtest process. Do not assume that
 adding a new class or setting an environment variable will register it.
 
-The `Nikaido\Strategy\main()` function can be tested independently with
-ordered candle fixtures and a `StrategyExecutionContext`. Test at least:
+Test the native strategy with ordered candle fixtures. Test at least:
 
 - warm-up lengths below and at the indicator periods;
 - long and short crossings and the trend filter;
@@ -318,8 +290,10 @@ ordered candle fixtures and a `StrategyExecutionContext`. Test at least:
 - malformed or missing close values;
 - one decision for every input intrabar event.
 
-Feature tests exercise how those decisions become historical orders. Run the
-relevant Backtest tests using the project's [test instructions](../getting-started/running-tests.md).
+Laravel adapter tests cover the FFI contract and state handoff; feature tests
+exercise how decisions become historical orders. Run the relevant native and
+Backtest tests using the project's
+[test instructions](../getting-started/running-tests.md).
 
 ## Important behavior and limitations
 

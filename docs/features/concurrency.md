@@ -46,10 +46,13 @@ row in a DB transaction, avoids overwriting terminal results, updates the
 parent under lock, and marks it completed only when terminal pair count
 matches the parent total.
 
-Dispatch exceptions are reported and mark only that pair failed. A job's
-failure callback reports the exception and records a generic failure message;
-the application log is needed for diagnostic detail. A run with failed pairs
-finishes as `completed_with_failures`, retaining successful pair results.
+Dispatch exceptions are logged with run and pair-run IDs and mark only that
+pair failed. Each failed job attempt logs its run, category, pair, attempt
+number, exception class/message, and stack trace; the terminal failure log
+includes the pair-run ID. The persisted failure message remains generic, so
+use the application log to identify and diagnose the failure. A run with
+failed pairs finishes as `completed_with_failures`, retaining successful pair
+results.
 There is no guarantee that an asynchronous queue backend, database, or worker
 is itself available, and the feature does not provide automatic repair for
 stale infrastructure or partial external failures.

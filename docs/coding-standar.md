@@ -1,5 +1,8 @@
 # Coding Standards — PHP 8.2+ with Exact and Gauss
 
+Native C++ code has separate standards in
+[`coding-standard-cpp.md`](./coding-standard-cpp.md).
+
 ## 1. Purpose
 
 These standards apply to all PHP development within the project.
@@ -29,9 +32,9 @@ Core principles:
 ## 2. Feature-Based Architecture
 
 Laravel-facing feature code belongs under `laravel/app/Feature/`; Laravel
-adapters belong under `laravel/app/Platform/`. Strategy implementations and
-strategy value types belong under `src/`, with `src/main.php` defining the
-strategy entry function called by the Laravel Strategy adapter. Keep Laravel
+adapters belong under `laravel/app/Platform/`. C++ strategy algorithms and
+domain types belong under `src/`; PHP transport DTOs belong under
+`laravel/app/Platform/Strategy/Contracts/`. Keep Laravel
 configuration, routes, migrations, public assets, and framework runtime under
 `laravel/`. The root Composer project and environment files are shared.
 
@@ -42,10 +45,25 @@ Example structure:
 ```text
 nikaido/
 ├── src/
-│   ├── main.php
 │   └── Strategy/
 │       ├── Enums/
 │       └── Models/
+├── native/
+│   ├── modules/
+│   │   ├── backtest/
+│   │   │   ├── Data/
+│   │   │   ├── Domain/
+│   │   │   ├── Process/
+│   │   │   └── tests/
+│   │   ├── events-runner/
+│   │   └── evaluation/
+│   ├── platform/
+│   │   └── ffi/
+│   │       ├── include/
+│   │       ├── src/
+│   │       └── tests/
+│   └── shared/
+│       └── numerical/
 └── laravel/
     ├── app/
     │   ├── Feature/
@@ -537,8 +555,8 @@ The Strategy module is where users define trading strategy behavior.
 
 Rules:
 
-- `laravel/app/Platform/Strategy/Strategy.php` is the Laravel adapter invoked by the backtest process; it calls `Nikaido\Strategy\main()` in `src/main.php`.
-- Strategy implementations and indicators belong in `src/`, not in Laravel's application adapter.
+- `laravel/app/Platform/Strategy/Strategy.php` is the Laravel adapter invoked by the backtest process; it calls `nikaido::strategy::main()` in `src/main.cpp` through the versioned native ABI adapter.
+- The built-in strategy belongs in `src/main.cpp` with its C++ types in `src/Strategy/`; do not add a PHP implementation or fallback. Laravel may define transport DTOs for the FFI boundary, but they must not implement strategy decisions. Follow [`coding-standard-cpp.md`](coding-standard-cpp.md) for C++ changes.
 - A Strategy receives an ordered sequence of candles, including warm-up data when required by the Engine contract.
 - A Strategy returns decisions according to the established contract.
 - The Engine is responsible for data retrieval, order simulation, stop-loss/take-profit handling, and backtest results.

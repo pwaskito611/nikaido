@@ -8,7 +8,7 @@ use App\Feature\Backtest\Config\UnfilledOrderPolicy;
 use App\Feature\Backtest\Data\MarketTypeBacktests\PortfolioCapitalEvent;
 use App\Feature\Backtest\Data\MarketTypeBacktests\PortfolioCapitalSynchronizationResult;
 use App\Feature\Backtest\Data\MarketTypeBacktests\PortfolioManagedOrder;
-use Exact\Collection\SortedSet;
+use App\Platform\Native\NativeKernel;
 use Exact\Collection\Vec;
 use Exact\Type\Option\Option;
 use Gauss\Number\Number;
@@ -16,6 +16,10 @@ use InvalidArgumentException;
 
 class PortfolioCapitalSynchronizationProcess
 {
+    public function __construct(
+        private readonly ?NativeKernel $native = null,
+    ) {}
+
     /**
      * @param  Vec<PortfolioManagedOrder>  $orders
      * @param  list<array{date: string, pair: string, order_id: int, order_index: int, amount: float}>  $cashFlows
@@ -82,18 +86,7 @@ class PortfolioCapitalSynchronizationProcess
             ));
         }
 
-        $orderedEvents = Vec::fromIterable(SortedSet::fromIterable(
-            $events,
-            static function (PortfolioCapitalEvent $left, PortfolioCapitalEvent $right): int {
-                $dateOrder = $left->date <=> $right->date;
-                if ($dateOrder !== 0) {
-                    return $dateOrder;
-                }
-
-                return [$left->pair, $left->orderId, $left->sequence]
-                    <=> [$right->pair, $right->orderId, $right->sequence];
-            },
-        ));
+        $orderedEvents = $this->orderedEvents($events, false);
 
         $capital = $initialCapital;
         foreach ($orderedEvents as $event) {
@@ -243,24 +236,7 @@ class PortfolioCapitalSynchronizationProcess
             ));
         }
 
-        $orderedEvents = Vec::fromIterable(SortedSet::fromIterable(
-            $events,
-            static function (PortfolioCapitalEvent $left, PortfolioCapitalEvent $right): int {
-                $dateOrder = $left->date <=> $right->date;
-                if ($dateOrder !== 0) {
-                    return $dateOrder;
-                }
-                if ($left->isExit !== $right->isExit) {
-                    return $left->isExit ? -1 : 1;
-                }
-                if ($left->isEntryFill !== $right->isEntryFill) {
-                    return $left->isEntryFill ? 1 : -1;
-                }
-
-                return [$left->pair, $left->orderId, $left->sequence]
-                    <=> [$right->pair, $right->orderId, $right->sequence];
-            },
-        ));
+        $orderedEvents = $this->orderedEvents($events, true);
 
         $capital = $initialCapital;
         $reservedRisk = Number::of(0);
@@ -491,6 +467,20 @@ class PortfolioCapitalSynchronizationProcess
         return $risks->slice(0, $index)
             ->concat(Vec::of($risk))
             ->concat($risks->slice($index + 1));
+    }
+
+    /**
+     * @param  callable(PortfolioCapitalEvent, PortfolioCapitalEvent): int  $compare
+     * @return Vec<PortfolioCapitalEvent>
+     */
+    private function orderedEvents(Vec $events, bool $portfolioOrdering): Vec
+    {
+        $ordered = Vec::empty();
+        foreach (($this->native ?? new NativeKernel)->sortPortfolioEvents($events, $portfolioOrdering) as $index) {
+            $ordered = $ordered->append($events->at($index));
+        }
+
+        return $ordered;
     }
 
     /** @param array<string, float> $costs */

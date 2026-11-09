@@ -4,18 +4,24 @@ declare(strict_types=1);
 
 namespace App\Feature\Backtest\Execution;
 
+use App\Platform\Native\NativeKernel;
 use Gauss\Number\Number;
 
 class PartialFill
 {
+    public function __construct(
+        private readonly ?NativeKernel $native = null,
+    ) {}
+
     public function quantity(Number|int|float|string $requestedQuantity, Number|int|float|string $remainingQuantity, int|float|string $fillRatio): float
     {
-        $calculatedQuantity = Number::of($requestedQuantity)->mul(Number::of($fillRatio));
-        $remaining = Number::of($remainingQuantity);
-
-        return (float) ($remaining->compare($calculatedQuantity) <= 0
-            ? $remaining->value()
-            : $calculatedQuantity->value());
+        return ($this->native ?? new NativeKernel)->fillQuantity(
+            (float) Number::of($requestedQuantity)->value(),
+            (float) Number::of($remainingQuantity)->value(),
+            0.0,
+            (float) Number::of($fillRatio)->value(),
+            false,
+        );
     }
 
     public function quantityFromCapacity(
@@ -23,13 +29,12 @@ class PartialFill
         Number|int|float|string $remainingQuantity,
         Number|int|float|string $executionCapacity,
     ): float {
-        $requested = Number::of($requestedQuantity);
-        $remaining = Number::of($remainingQuantity);
-        $capacity = Number::of($executionCapacity);
-        $maximum = $remaining->compare($requested) <= 0 ? $remaining : $requested;
-
-        return (float) ($capacity->compare($maximum) < 0
-            ? $capacity->value()
-            : $maximum->value());
+        return ($this->native ?? new NativeKernel)->fillQuantity(
+            (float) Number::of($requestedQuantity)->value(),
+            (float) Number::of($remainingQuantity)->value(),
+            (float) Number::of($executionCapacity)->value(),
+            0.0,
+            true,
+        );
     }
 }

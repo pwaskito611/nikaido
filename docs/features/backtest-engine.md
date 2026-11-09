@@ -4,9 +4,11 @@
 
 The backtest engine turns the strategy wired into Nikaido into a chronological,
 intrabar event simulation. For a single pair it loads candle history, expands
-each candle into seven ordered price points, streams one strategy decision per
-point, processes orders and fills in that same order, then returns event-level
-decision and order histories plus ending capital. It is deterministic for
+each candle into seven ordered price points, asks the C++23 strategy kernel for
+one decision per point, processes orders and fills in that same order, then
+returns event-level decision and order histories plus ending capital. The
+strategy step and several calculation kernels are native; the order lifecycle
+and result assembly still run in PHP. It is deterministic for
 fixed input and configuration; it is not a broker simulator or a live-equity
 accounting system.
 
@@ -20,8 +22,12 @@ are replayed in timestamp order; see
 The main flow is implemented by
 [`RunSpecificPairBacktestAction`](../../laravel/app/Feature/Backtest/Action/RunSpecificPairBacktestAction.php),
 [`SpecificPairBacktestProcess`](../../laravel/app/Feature/Backtest/Process/SpecificPairBacktestProcess.php),
-and
-[`main()`](../../src/main.php).
+[`Strategy`](../../laravel/app/Platform/Strategy/Strategy.php), and the native
+strategy step in
+[`src/main.cpp`](../../src/main.cpp), reached through the C ABI in the native
+engine.
+There is no PHP strategy implementation or fallback; Laravel only adapts the
+PHP event/context data to the versioned native ABI and maps decisions back.
 The Workbench currently uses the fixed example strategy; it has no strategy
 selector or per-run strategy-parameter editor. See the
 [strategy guide](../user-guide/strategies.md) for its decision contract.
@@ -39,7 +45,7 @@ through 7 (Sunday).
 The pair repository loads at most 200 candles before `from` for indicator
 warm-up, then candles in the inclusive requested interval. Both groups are
 restricted to the selected timeframe and sorted by `price_date`, then row ID.
-Every candle is expanded into five finite events. Warm-up events are consumed
+Every candle is expanded into seven finite events. Warm-up events are consumed
 to align indicator history, but candles earlier than `from` are not simulated.
 No candle resampling, gap creation, or timezone conversion occurs.
 
@@ -58,7 +64,7 @@ flowchart TD
     B["Load up to 200 warm-up candles + in-range candles<br/>ordered by timestamp and ID"]
     C["Expand each candle into seven ordered price events"]
     D["For each in-range price event in order"]
-    E["Ask Strategy using prior closed candles and current point"]
+    E["Ask C++ strategy kernel through the Laravel adapter"]
     F["Evaluate pending orders, entries, stops, targets, and Close"]
     G["Record fills, costs, and volume for this event"]
     H["Append event decision and update strategy capital context"]
@@ -78,13 +84,18 @@ the average observed candle spread when one side is missing. This is a
 simulation assumption, not reconstructed tick history.
 
 The candle's volume is split equally across its seven points; point volumes sum
-to the source candle volume. Volume-based partial fills use each point's
-capacity, while dynamic slippage uses the source candle range and current
-point volume/spread. Market orders fill at the current point's executable
-bid/ask or midpoint fallback. Limits, stops, and targets are evaluated in path
-order, so the first level crossed wins instead of a candle-wide stop-first
-rule. Existing stop and target monitoring continues outside the active entry
-schedule; the schedule gates Strategy decisions, not risk management.
+to the source candle volume. The native backtest module calculates volume
+participation capacity and validates that liquidity is explicitly marked as
+traded volume; missing or untyped volume yields no capacity, while tick and
+unknown volume types are rejected. Dynamic slippage calculation, application
+to the reference price, and source-range, traded-volume, and bid/ask validation
+also run in the native backtest module. Laravel continues to choose fixed,
+dynamic, or random slippage and its direction. Market orders fill at the current
+point's executable bid/ask or midpoint fallback. Limits, stops, and targets
+are evaluated in path order, so the first level crossed wins instead of a
+candle-wide stop-first rule. Existing stop and target monitoring continues
+outside the active entry schedule; the schedule gates Strategy decisions, not
+risk management.
 
 Only one active order/position or pending entry can exist in the single-pair
 process. The engine evaluates stop-loss before take-profit when both candle
@@ -94,10 +105,21 @@ already taken precedence. A `Close` uses the candle's open quote. See
 [order types](order-types.md) and [limit orders](limit-orders.md) for fill
 semantics.
 
-The example strategy calculates its indicators at candle `Close` and emits a
-pending entry at the next candle's `Open`; it returns `None` at intermediate
-phases. Rejected entry attempts are listed separately from accepted order
-history with the rejection reason and source (pair engine or shared portfolio).
+The built-in strategy calculates its indicators at candle `Close` in C++ and
+emits a pending entry at the next candle's `Open`; it returns `None` at
+intermediate phases. Rejected entry attempts are listed separately from
+accepted order history with the rejection reason and source (pair engine or
+shared portfolio).
+
+The current native transition covers intrabar generation, the built-in
+incremental strategy, partial-fill arithmetic, dynamic slippage calculation
+and application, gross realized P&L per exit fill, transaction-cost arithmetic,
+and portfolio event ordering. Single-pair order state transitions, cash-flow
+application, fixed/random slippage selection, net P&L/cost booking, detailed
+fill/order-history construction, and persisted result assembly remain in PHP.
+Keep coverage for the existing behavior
+contracts and compare the remaining PHP simulation with its eventual native
+port.
 
 ## Capital, fills, and result state
 
@@ -124,7 +146,7 @@ provides a stable order even for duplicate timestamps, but duplicates remain
 bad input. Monte Carlo uses randomness separately; it does not affect the
 backtest.
 
-The engine requires exactly five Strategy decisions per candle. The event
+The engine requires exactly seven Strategy decisions per candle. The event
 iterator is bounded by the loaded candle count, so a short or overlong decision
 stream raises an error rather than driving unbounded simulation. Entries
 without positive quantity or stop/target, equal entry and stop prices, an

@@ -2,12 +2,30 @@
 
 Laravel-facing application code is organized by capability under
 [`laravel/app/Feature/`](../../laravel/app/Feature/). Its Laravel-specific
-platform adapters live in `laravel/app/Platform/`. Strategy implementation and
-strategy types live under [`src/`](../../src/), with
-[`src/main.php`](../../src/main.php) defining the current strategy entry
-function. This is the structure present in the autoloaded PHP namespaces and
-routes; older examples using `app/feature/` or `Engine`/`Workbench` namespaces
-are not the current source layout.
+platform adapters live in `laravel/app/Platform/`. The strategy entry point and
+C++ strategy types live under [`src/`](../../src/); native feature modules,
+shared primitives, and the C ABI are organized under
+[`native/`](../../native/). PHP boundary DTOs
+live under [`laravel/app/Platform/Strategy/Contracts/`](../../laravel/app/Platform/Strategy/Contracts/). This is the
+structure present in the autoloaded PHP namespaces and routes; older examples
+using `app/feature/` or `Engine`/`Workbench` namespaces are not the current
+source layout.
+
+The native C++ modules follow feature-first slicing with layers inside each
+feature. [`native/modules/backtest/`](../../native/modules/backtest/) owns
+backtest computations, [`native/modules/events-runner/`](../../native/modules/events-runner/)
+iterates prepared events and carries strategy state, and
+[`native/modules/evaluation/`](../../native/modules/evaluation/) owns the
+Monte Carlo kernel; broader evaluation workflows remain in Laravel. Shared primitives live under
+[`native/shared/`](../../native/shared/) and the versioned C ABI integration
+lives under [`native/platform/ffi/`](../../native/platform/ffi/).
+Shared CMake settings live under [`native/cmake/`](../../native/cmake/), and
+vendored dependencies live under [`native/third-party/`](../../native/third-party/).
+[`src/main.cpp`](../../src/main.cpp) calculates one strategy event. The event
+runner currently has a batch
+API but is not connected to production because the existing PHP simulator
+updates capital between decisions; moving the loop before that simulator would
+change entry sizing.
 
 Laravel's bootstrap, configuration, routes, database resources, public entry
 point, views, runtime storage, and PHPUnit suites live under `laravel/`.
@@ -86,9 +104,10 @@ that every operation must pass through every type of component.
   mechanics such as fixed slippage and partial fills, called by the
   simulation process.
 - **Strategy bridge**: [`Strategy`](../../laravel/app/Platform/Strategy/Strategy.php)
-  is the Laravel adapter used by the Backtest process. It delegates decisions
-  to `Nikaido\Strategy\main()` in [`src/main.php`](../../src/main.php).
-  Strategy decisions, signals, and execution context are owned by `src/`.
+  is the Laravel adapter used by the Backtest process. It calls the native
+  strategy entry point through the versioned FFI ABI. Strategy decisions and
+  C++ domain state are implemented in `src/main.cpp` and `src/Strategy/`;
+  Laravel-side PHP DTOs are transport contracts only.
 - **External market-data feed** enters through the authenticated push API in
   the DataImport feature. The Workbench issues a temporary bearer token for a
   selected pair and timeframe; a client is responsible for retrieving and

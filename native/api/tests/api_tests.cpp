@@ -90,6 +90,24 @@ int main() {
   request.module = 999;
   assert(nikaido_execute(&request, &response) == NKB_STATUS_UNSUPPORTED_VALUE);
 
+  NkbApiDatabaseBacktestRunInput database_input{};
+  NkbApiDatabaseBacktestRunOutput database_output{};
+  NkbApiRequest database_request{
+      NKB_API_VERSION,
+      NKB_API_MODULE_BACKTEST,
+      NKB_API_OPERATION_RUN_DATABASE_BACKTEST,
+      &database_input,
+      sizeof(database_input),
+  };
+  NkbApiResponse database_response{
+      NKB_STATUS_OK,
+      &database_output,
+      sizeof(database_output),
+      0,
+  };
+  assert(nikaido_execute(&database_request, &database_response) ==
+         NKB_STATUS_INVALID_ARGUMENT);
+
   assert(nikaido_execute(nullptr, &response) == NKB_STATUS_INVALID_ARGUMENT);
   return 0;
 }

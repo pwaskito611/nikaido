@@ -8,6 +8,8 @@
 namespace nikaido::backtest {
 
 std::int32_t run_action(const NkbApiRequest &request, NkbApiResponse &response);
+std::int32_t run_database_action(const NkbApiRequest &request,
+                                NkbApiResponse &response);
 
 }
 

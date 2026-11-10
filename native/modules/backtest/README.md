@@ -9,12 +9,14 @@ contract step, calculating requested risk and P/L multiplier, and checking
 initial margin against current capital. It also accounts for each entry fill's
 weighted average price, position size, remaining entry quantity, and risk.
 `BacktestAction` composes these processes into a one-shot built-in-strategy
-runtime. `nikaido_execute` dispatches the versioned `backtest/run` request to
-that Action. It owns intrabar iteration, entry/exit order state, position
+runtime. `nikaido_execute` dispatches the versioned `backtest/run` request or
+the database-backed operation to that Action. For the database-backed
+operation, Laravel sends the resolved MySQL connection, pair/timeframe IDs,
+date range, and execution configuration once; Native loads the required
+snapshot and owns intrabar iteration, entry/exit order state, position
 accounting, partial fills, capital updates, costs, slippage, and cash-flow
-application for a complete candle snapshot. The single-pair Laravel Action
-does not pass strategy callbacks or related-pair, news, or fundamental data;
-the built-in C++ strategy has no dependency on those datasets.
+application. The built-in C++ strategy has no dependency on related-pair, news,
+or fundamental datasets.
 
 Intrabar price construction, partial-fill arithmetic, dynamic slippage and
 random-slippage distribution sampling/price application, exit-fill P&L/cost accounting and weighted
@@ -32,8 +34,26 @@ previous extrema in native code. Distance-to-stop and distance-to-take-profit
 updates are also calculated in the native kernel. Laravel maps the returned
 observations into its result contracts.
 
-The output is a typed C ABI payload containing one decision row per intrabar
-event, order rows, entry/exit fill rows, cash-flow rows, and aggregate capital
-and P&L totals. Laravel remains responsible for loading/preparing snapshots
-and mapping those rows into application contracts. Do not move data loading,
-database access, or HTTP concerns into this module.
+`Repository/BacktestDataRepository` uses ormpp to bulk-load pair contract data,
+up to 200 warm-up candles, in-range candles, and eligible cash flows. It does
+not perform queries from the execution loop. The database-backed C ABI request
+uses this repository before invoking the runtime.
+
+The current output is a typed C ABI payload containing candle rows, one
+decision row per intrabar event, order rows, entry/exit fill rows, cash-flow
+rows, contract metadata, and aggregate capital and P&L totals. Laravel still
+maps those rows into application contracts. Native result persistence and the
+final-results-only boundary are not implemented yet.
+
+Native tests cover the module at four levels: `nikaido_backtest_tests`
+exercises individual process calculations; `nikaido_native_runtime_tests`
+checks the complete runtime through its C ABI, including fills, costs,
+slippage, and cash flows; `nikaido_backtest_api_integration_tests` sends a
+multi-candle snapshot through the versioned dispatcher and verifies full
+results, deterministic reruns, optional execution features, and invalid input
+handling; and `nikaido_backtest_repository_tests` checks ORM query behavior
+against an in-memory SQLite fixture. Run all levels with:
+
+```sh
+ctest --test-dir native/build-clang23 --output-on-failure
+```

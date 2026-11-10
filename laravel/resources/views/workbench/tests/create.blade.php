@@ -5,7 +5,10 @@
 @section('content')
     <div class="page-heading">
         <div><span class="eyebrow">RESEARCH / BACKTEST CONFIGURATION</span><h1>Run a test</h1><p>Configure the instrument, data range, and strategy schedule.</p></div>
-        <span class="step-indicator"><b>01</b><span>CONFIGURE</span><i></i><span>02 RESULTS</span></span>
+        <div class="heading-actions">
+            <a class="button button-secondary" href="{{ route('workbench.tests.history') }}">Backtest history</a>
+            <span class="step-indicator"><b>01</b><span>CONFIGURE</span><i></i><span>02 RESULTS</span></span>
+        </div>
     </div>
     @if ($timeframes->isEmpty() || ($marketPairs->isEmpty() && $marketTypes->isEmpty()))
         <div class="empty-workspace">

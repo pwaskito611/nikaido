@@ -10,6 +10,10 @@ std::int32_t dispatch(const NkbApiRequest &request, NkbApiResponse &response) {
       request.operation == NKB_API_OPERATION_RUN) {
     return backtest::run_action(request, response);
   }
+  if (request.module == NKB_API_MODULE_BACKTEST &&
+      request.operation == NKB_API_OPERATION_RUN_DATABASE_BACKTEST) {
+    return backtest::run_database_action(request, response);
+  }
   if (request.module == NKB_API_MODULE_EVALUATION &&
       request.operation == NKB_API_OPERATION_RUN) {
     return evaluation::run_monte_carlo_action(request, response);

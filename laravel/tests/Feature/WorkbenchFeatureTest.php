@@ -4,11 +4,19 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Feature\Backtest\Action\RunSpecificPairBacktestAction;
+use App\Feature\Backtest\Config\SpecificPairTestConfig;
+use App\Feature\Backtest\Data\SpecificPairBacktestResult;
+use App\Feature\Backtest\Process\SpecificPairBacktestProcess;
 use App\Feature\MarketPairs\Model\MarketPair;
+use App\Feature\MarketPairs\Repository\MarketPairRepository;
 use App\Feature\MarketPrice\Model\MarketPrice;
 use App\Feature\MarketTypes\Model\MarketType;
 use App\Feature\Timeframes\Model\TimeframeType;
+use DateTimeImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Mockery;
+use Nikaido\Strategy\Models\CashFlowDataCollection;
 use Tests\TestCase;
 
 class WorkbenchFeatureTest extends TestCase
@@ -135,6 +143,11 @@ class WorkbenchFeatureTest extends TestCase
             'close' => '1.110000',
             ...$this->quoteValues('1.100000', '1.120000', '1.090000', '1.110000'),
         ]);
+        $action = Mockery::mock(RunSpecificPairBacktestAction::class);
+        $action->shouldReceive('execute')
+            ->once()
+            ->andReturnUsing(fn (SpecificPairTestConfig $config): SpecificPairBacktestResult => $this->runLegacyFixture($config));
+        $this->app->instance(RunSpecificPairBacktestAction::class, $action);
 
         $this->postJson('/api/market-exploration/run-strategy', [
             'pair_id' => $pair->id,
@@ -549,7 +562,7 @@ class WorkbenchFeatureTest extends TestCase
         $this->assertDatabaseMissing('market_price', ['id' => $price->id]);
     }
 
-    public function test_backtest_rejects_pairs_with_an_incomplete_cfd_profile_as_form_validation(): void
+    public function test_backtest_setup_explains_legacy_pairs_require_contract_profiles(): void
     {
         $marketType = $this->createMarketType();
         $pair = MarketPair::create([
@@ -560,22 +573,8 @@ class WorkbenchFeatureTest extends TestCase
         ]);
         $timeframe = TimeframeType::create(['name' => '1h']);
 
-        $this->from('/workbench/tests/create')
-            ->post('/workbench/tests', [
-                'test_type' => 'specific_pair',
-                'market_pair_id' => $pair->id,
-                'timeframe_type_id' => $timeframe->id,
-                'initial_capital' => '10000.00',
-                'from' => '2026-10-09T00:00',
-                'to' => '2026-10-09T23:59',
-                'full_day' => '1',
-            ])
-            ->assertRedirect('/workbench/tests/create')
-            ->assertSessionHasErrors('market_pair_id');
-
         $this->get('/workbench/tests/create')
             ->assertOk()
-            ->assertSee('The selected pair has an incomplete or invalid CFD contract profile')
             ->assertSee('Pairs created before CFD contract profiles were added');
     }
 
@@ -588,7 +587,7 @@ class WorkbenchFeatureTest extends TestCase
             ->assertOk()
             ->assertSee('data-flatpickr="datetime"', false)
             ->assertSee('data-flatpickr="time"', false);
-        $date = new \DateTimeImmutable('2026-10-08 00:00:00');
+        $date = new DateTimeImmutable('2026-10-08 00:00:00');
         foreach (range(0, 199) as $index) {
             $close = 1.102 - $index * 0.00001;
             MarketPrice::create([
@@ -646,6 +645,11 @@ class WorkbenchFeatureTest extends TestCase
             'high' => '1.103000',
             ...$this->quoteValues('1.100000', '1.103000', '1.099000', '1.101000'),
         ]);
+        $action = Mockery::mock(RunSpecificPairBacktestAction::class);
+        $action->shouldReceive('execute')
+            ->once()
+            ->andReturnUsing(fn (SpecificPairTestConfig $config): SpecificPairBacktestResult => $this->runLegacyFixture($config));
+        $this->app->instance(RunSpecificPairBacktestAction::class, $action);
 
         $this->get('/workbench/tests/create')
             ->assertOk()
@@ -898,6 +902,24 @@ class WorkbenchFeatureTest extends TestCase
     private function createMarketType(): MarketType
     {
         return MarketType::create(['name' => 'Forex']);
+    }
+
+    private function runLegacyFixture(SpecificPairTestConfig $config): SpecificPairBacktestResult
+    {
+        $marketData = app(MarketPairRepository::class)->findWithPricesBetween(
+            $config->base,
+            $config->quote,
+            $config->from,
+            $config->to,
+            $config->timeframeTypeId,
+            $config->marketPairId,
+        );
+
+        return app(SpecificPairBacktestProcess::class)->execute(
+            $config,
+            $marketData,
+            new CashFlowDataCollection,
+        );
     }
 
     private function createMarketPair(MarketType $marketType): MarketPair

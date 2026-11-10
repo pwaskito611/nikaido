@@ -24,6 +24,7 @@ typedef struct {
     NkbCandle candle;
     char timestamp[32];
     int64_t timestamp_micros;
+    uint64_t id;
 } NkbBacktestInputCandle;
 
 typedef struct {
@@ -525,7 +526,8 @@ enum {
     NKB_API_VERSION = 1,
     NKB_API_MODULE_BACKTEST = 1,
     NKB_API_MODULE_EVALUATION = 2,
-    NKB_API_OPERATION_RUN = 1
+    NKB_API_OPERATION_RUN = 1,
+    NKB_API_OPERATION_RUN_DATABASE_BACKTEST = 2
 };
 typedef struct {
     const NkbBacktestInputCandle* candles; uint64_t candle_count;
@@ -536,10 +538,64 @@ typedef struct {
     NkbBacktestRuntimeDecision* decisions; uint64_t decision_capacity;
     NkbBacktestRuntimeOrder* orders; uint64_t order_capacity;
     NkbBacktestRuntimeFill* fills; uint64_t fill_capacity;
-    NkbBacktestRuntimeCashFlow* cash_flow_events;
+    NkbBacktestRuntimeCashFlow *cash_flow_events;
     uint64_t cash_flow_event_capacity;
-    NkbBacktestRuntimeResult* result;
+    NkbBacktestRuntimeResult *result;
 } NkbApiBacktestRunOutput;
+
+typedef struct {
+    const char *host;
+    const char *username;
+    const char *password;
+    const char *database;
+    uint32_t port;
+    uint64_t market_pair_id;
+    uint64_t timeframe_type_id;
+    const char *from;
+    const char *to;
+    NkbBacktestRuntimeConfig config;
+} NkbApiDatabaseBacktestRunInput;
+
+typedef struct {
+    NkbBacktestInputCandle *candles;
+    uint64_t candle_count;
+    NkbBacktestRuntimeDecision *decisions;
+    uint64_t decision_count;
+    NkbBacktestRuntimeOrder *orders;
+    uint64_t order_count;
+    NkbBacktestRuntimeFill *fills;
+    uint64_t fill_count;
+    NkbBacktestRuntimeCashFlow *cash_flow_events;
+    uint64_t cash_flow_event_count;
+    NkbBacktestRuntimeResult result;
+    double contract_size;
+    double tick_size;
+    double tick_value;
+    double minimum_quantity;
+    double quantity_step;
+    double initial_margin_rate;
+    int32_t quantity_unit;
+} NkbApiDatabaseBacktestRunOutput;
+
+typedef struct {
+    const char* host; const char* username; const char* password;
+    const char* database; uint32_t port;
+    uint64_t market_pair_id; uint64_t timeframe_type_id;
+    const char* from; const char* to;
+    NkbBacktestRuntimeConfig config;
+} NkbApiDatabaseBacktestRunInput;
+typedef struct {
+    NkbBacktestInputCandle* candles; uint64_t candle_count;
+    NkbBacktestRuntimeDecision* decisions; uint64_t decision_count;
+    NkbBacktestRuntimeOrder* orders; uint64_t order_count;
+    NkbBacktestRuntimeFill* fills; uint64_t fill_count;
+    NkbBacktestRuntimeCashFlow* cash_flow_events;
+    uint64_t cash_flow_event_count;
+    NkbBacktestRuntimeResult result;
+    double contract_size; double tick_size; double tick_value;
+    double minimum_quantity; double quantity_step;
+    double initial_margin_rate; int32_t quantity_unit;
+} NkbApiDatabaseBacktestRunOutput;
 typedef struct {
     const double* profit_loss; const double* capital_at_open;
     uint64_t trade_count; uint64_t simulation_count;

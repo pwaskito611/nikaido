@@ -12,6 +12,7 @@ enum {
   NKB_API_MODULE_BACKTEST = 1,
   NKB_API_MODULE_EVALUATION = 2,
   NKB_API_OPERATION_RUN = 1,
+  NKB_API_OPERATION_RUN_DATABASE_BACKTEST = 2,
 };
 
 typedef struct {
@@ -33,6 +34,40 @@ typedef struct {
   uint64_t cash_flow_event_capacity;
   NkbBacktestRuntimeResult *result;
 } NkbApiBacktestRunOutput;
+
+typedef struct {
+  const char *host;
+  const char *username;
+  const char *password;
+  const char *database;
+  uint32_t port;
+  uint64_t market_pair_id;
+  uint64_t timeframe_type_id;
+  const char *from;
+  const char *to;
+  NkbBacktestRuntimeConfig config;
+} NkbApiDatabaseBacktestRunInput;
+
+typedef struct {
+  NkbBacktestInputCandle *candles;
+  uint64_t candle_count;
+  NkbBacktestRuntimeDecision *decisions;
+  uint64_t decision_count;
+  NkbBacktestRuntimeOrder *orders;
+  uint64_t order_count;
+  NkbBacktestRuntimeFill *fills;
+  uint64_t fill_count;
+  NkbBacktestRuntimeCashFlow *cash_flow_events;
+  uint64_t cash_flow_event_count;
+  NkbBacktestRuntimeResult result;
+  double contract_size;
+  double tick_size;
+  double tick_value;
+  double minimum_quantity;
+  double quantity_step;
+  double initial_margin_rate;
+  int32_t quantity_unit;
+} NkbApiDatabaseBacktestRunOutput;
 
 typedef struct {
   const double *profit_loss;

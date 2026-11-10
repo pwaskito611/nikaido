@@ -3,6 +3,24 @@ project(nikaido_native LANGUAGES CXX)
 
 include(CTest)
 include(cmake/NativeBuild.cmake)
+include(FetchContent)
+
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(MARIADB REQUIRED IMPORTED_TARGET libmariadb)
+if(BUILD_TESTING)
+    find_package(SQLite3 REQUIRED)
+endif()
+
+FetchContent_Declare(
+    ormpp
+    GIT_REPOSITORY https://github.com/qicosmos/ormpp.git
+    GIT_TAG c5a63f5bb5ccae8740754d4c744815876ff7656f
+    GIT_SHALLOW FALSE
+)
+FetchContent_GetProperties(ormpp)
+if(NOT ormpp_POPULATED)
+    FetchContent_Populate(ormpp)
+endif()
 
 set(NIKAIDO_NATIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/output")
 file(MAKE_DIRECTORY "${NIKAIDO_NATIVE_OUTPUT_DIRECTORY}")
@@ -27,6 +45,7 @@ add_library(
     api/src/dispatcher.cpp
     platform/ffi/src/nikaido_native.cpp
     modules/backtest/Action/BacktestAction.cpp
+    modules/backtest/Repository/BacktestDataRepository.cpp
     modules/backtest/Process/CapitalAccounting.cpp
     modules/backtest/Process/CandleCapacity.cpp
     modules/backtest/Process/CashFlowAmount.cpp
@@ -61,10 +80,17 @@ target_include_directories(nikaido_native
     PUBLIC platform/ffi/include
     PRIVATE
         api/include
+        platform/ffi/include
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/third-party/cpp-linq/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/../src"
 )
+target_include_directories(nikaido_native SYSTEM PRIVATE
+    "${ormpp_SOURCE_DIR}"
+    "${ormpp_SOURCE_DIR}/ormpp"
+)
+target_compile_definitions(nikaido_native PRIVATE ORMPP_ENABLE_MYSQL ORMPP_ENABLE_SQLITE3)
+target_link_libraries(nikaido_native PRIVATE PkgConfig::MARIADB)
 nikaido_configure_cpp_target(nikaido_native)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(nikaido_native PRIVATE -fvisibility=hidden)
@@ -90,6 +116,59 @@ if(BUILD_TESTING)
     )
     target_link_libraries(nikaido_api_tests PRIVATE nikaido_native)
     add_test(NAME nikaido_api_tests COMMAND nikaido_api_tests)
+
+    add_executable(
+        nikaido_backtest_api_integration_tests
+        modules/backtest/tests/backtest_api_integration_tests.cpp
+    )
+    nikaido_configure_cpp_target(nikaido_backtest_api_integration_tests)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(nikaido_backtest_api_integration_tests PRIVATE -UNDEBUG)
+    endif()
+    target_include_directories(nikaido_backtest_api_integration_tests
+        PRIVATE
+            api/include
+            platform/ffi/include
+    )
+    target_link_libraries(nikaido_backtest_api_integration_tests PRIVATE nikaido_native)
+    add_test(
+        NAME nikaido_backtest_api_integration_tests
+        COMMAND nikaido_backtest_api_integration_tests
+    )
+
+    add_executable(
+        nikaido_backtest_repository_tests
+        modules/backtest/tests/backtest_data_repository_tests.cpp
+        modules/backtest/Repository/BacktestDataRepository.cpp
+    )
+    nikaido_configure_cpp_target(nikaido_backtest_repository_tests)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(nikaido_backtest_repository_tests PRIVATE -UNDEBUG)
+    endif()
+    target_compile_definitions(nikaido_backtest_repository_tests
+        PRIVATE
+            ORMPP_ENABLE_MYSQL
+            ORMPP_ENABLE_SQLITE3
+            NIKAIDO_ENABLE_SQLITE_REPOSITORY_TESTS
+    )
+    target_include_directories(nikaido_backtest_repository_tests
+        PRIVATE
+            api/include
+            platform/ffi/include
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    target_include_directories(nikaido_backtest_repository_tests SYSTEM
+        PRIVATE
+            "${ormpp_SOURCE_DIR}"
+            "${ormpp_SOURCE_DIR}/ormpp"
+    )
+    target_link_libraries(nikaido_backtest_repository_tests
+        PRIVATE PkgConfig::MARIADB SQLite::SQLite3
+    )
+    add_test(
+        NAME nikaido_backtest_repository_tests
+        COMMAND nikaido_backtest_repository_tests
+    )
 
     add_executable(
         nikaido_native_ffi_tests

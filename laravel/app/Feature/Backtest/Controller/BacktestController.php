@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Feature\Backtest\Controller;
 
+use App\Feature\Backtest\Action\DeleteAllBacktestRunHistoryAction;
 use App\Feature\Backtest\Action\InitiateMarketTypeBacktestAction;
+use App\Feature\Backtest\Action\LoadBacktestRunHistoryAction;
 use App\Feature\Backtest\Action\LoadBacktestSetupPageAction;
 use App\Feature\Backtest\Action\MarketTypeBacktests\LoadMarketTypeBacktestRunAction;
 use App\Feature\Backtest\Action\RunConfiguredPairBacktestAction;
@@ -76,5 +78,20 @@ class BacktestController
     public function marketTypeRun(int $marketTypeBacktestRun, LoadMarketTypeBacktestRunAction $loadRun): View
     {
         return view('workbench.tests.market-type-run', $loadRun->execute($marketTypeBacktestRun));
+    }
+
+    public function history(LoadBacktestRunHistoryAction $loadHistory): View
+    {
+        return view('workbench.tests.history', [
+            'runs' => $loadHistory->execute(),
+        ]);
+    }
+
+    public function deleteHistory(DeleteAllBacktestRunHistoryAction $deleteHistory): RedirectResponse
+    {
+        $deleted = $deleteHistory->execute();
+
+        return redirect()->route('workbench.tests.history')
+            ->with('status', "Deleted {$deleted} backtest run(s) and their pair results.");
     }
 }

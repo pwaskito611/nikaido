@@ -34,6 +34,7 @@ typedef struct {
     NkbCandle candle;
     char timestamp[32];
     int64_t timestamp_micros;
+    uint64_t id;
 } NkbBacktestInputCandle;
 
 typedef struct {
@@ -564,6 +565,8 @@ enum {
   NKB_STATUS_EXIT_PRECEDES_ENTRY = 11,
   NKB_STATUS_INSUFFICIENT_ENTRY_QUANTITY = 12,
   NKB_STATUS_INSUFFICIENT_MARGIN = 13,
+  NKB_STATUS_INVALID_CONTRACT_SPECIFICATION = 14,
+  NKB_STATUS_NO_MARKET_DATA = 15,
 };
 
 NIKAIDO_NATIVE_API uint32_t nkb_abi_version(void);

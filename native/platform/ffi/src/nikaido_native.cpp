@@ -31,7 +31,7 @@
 
 extern "C" {
 
-uint32_t nkb_abi_version(void) { return 32; }
+uint32_t nkb_abi_version(void) { return 33; }
 
 int32_t nkb_backtest_run_v1(
     const NkbBacktestInputCandle *candles, uint64_t candle_count,

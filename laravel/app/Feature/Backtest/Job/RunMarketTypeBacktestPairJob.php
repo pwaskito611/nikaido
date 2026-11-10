@@ -55,7 +55,11 @@ class RunMarketTypeBacktestPairJob implements ShouldQueue
         RecordMarketTypeBacktestPairResultAction $recordResult,
         MarketTypeBacktestRunRepository $runs,
     ): void {
-        $pairRun = $runs->findPairRunWithRunOrFail($this->pairRunId);
+        $pairRun = $runs->findPairRunWithRun($this->pairRunId);
+        if ($pairRun === null) {
+            return;
+        }
+
         if (in_array($pairRun->status, ['succeeded', 'failed'], true)) {
             return;
         }

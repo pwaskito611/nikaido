@@ -7,21 +7,25 @@ state.
 
 ## 1. Responsibilities and boundaries
 
-- Laravel owns HTTP handling, validation, database access, queues, and
-  persistence.
-- PHP adapters load the complete input snapshot, marshal it to the native
-  interface, and translate native results back to existing application
-  contracts.
-- C++ algorithms must not access Laravel, PHP objects, a database, or network
-  services.
+- Laravel owns HTTP handling, request validation, queues, and application
+  orchestration. It passes resolved database connection settings and the
+  backtest configuration across the native boundary when Native must load
+  persisted market data.
+- C++ database access belongs in a feature `Repository`; use the configured
+  database client and bulk queries before execution. Never query per candle,
+  order, or fill, and never depend on Laravel, PHP objects, or HTTP services.
+- PHP adapters own the C ABI boundary and translate completed native results
+  into application contracts. They must not load execution-sized market-data
+  snapshots or manage simulation state.
 - Strategy algorithms and their C++ domain types belong under `src/`, with
   `src/main.cpp` as the strategy entry point. Native feature computations
   belong under `native/modules/`; the `native/platform/ffi/` layer owns the
   shared C ABI and adapts calls to native modules, not strategy decisions.
   PHP owns only the FFI adapter and boundary DTOs; do not retain a parallel PHP
   strategy implementation.
-- Do not fetch data during a native backtest. Required market and auxiliary
-  data must be part of the call's input snapshot.
+- Native may load required market and auxiliary data from the database during
+  one-shot initialization when bulk transfer through PHP is the less efficient
+  option. Database access must finish before the execution loop begins.
 - Organize native code feature-first, with layers inside each feature:
 
   ```text
@@ -85,7 +89,7 @@ state.
 
 ## 3. Exact-inspired C++ types and query libraries
 
-The C++ domain should provide familiar equivalents for the useful Exact
+The C++ domain should provide familiar equivalents for the useful pandu/exact
 abstractions while following standard C++ semantics. Use standard-library
 facilities first; these libraries are tools for clear domain code, not a
 requirement to use every facility in every module.

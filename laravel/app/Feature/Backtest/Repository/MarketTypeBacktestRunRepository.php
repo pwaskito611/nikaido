@@ -63,6 +63,13 @@ class MarketTypeBacktestRunRepository
             ->findOrFail($pairRunId);
     }
 
+    public function findPairRunWithRun(int $pairRunId): ?MarketTypeBacktestPairRun
+    {
+        return MarketTypeBacktestPairRun::query()
+            ->with('run')
+            ->find($pairRunId);
+    }
+
     public function markPairRunRunning(int $pairRunId, DateTimeInterface $startedAt): void
     {
         MarketTypeBacktestPairRun::query()
@@ -129,6 +136,20 @@ class MarketTypeBacktestRunRepository
     public function findOrFail(int $runId): MarketTypeBacktestRun
     {
         return MarketTypeBacktestRun::query()->findOrFail($runId);
+    }
+
+    public function paginateRuns(int $perPage): LengthAwarePaginator
+    {
+        return MarketTypeBacktestRun::query()
+            ->withCount('pairRuns')
+            ->orderByDesc('id')
+            ->paginate($perPage)
+            ->withQueryString();
+    }
+
+    public function deleteAllRuns(): int
+    {
+        return MarketTypeBacktestRun::query()->delete();
     }
 
     /**

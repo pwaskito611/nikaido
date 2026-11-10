@@ -73,7 +73,7 @@ int main() {
       104.5, 100.5, 110.5, 90.5,  105.5, 70.0,  1,
   };
   std::vector<NkbIntrabarPoint> points(7);
-  assert(nkb_abi_version() == 32);
+  assert(nkb_abi_version() == 33);
   assert(nkb_build_intrabar(&candle, 1, points.data(), points.size()) ==
          NKB_STATUS_OK);
   assert(points[0].phase == NKB_PHASE_OPEN);

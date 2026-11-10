@@ -7,52 +7,38 @@ namespace App\Feature\Backtest\Action;
 use App\Feature\Backtest\Config\SpecificPairTestConfig;
 use App\Feature\Backtest\Data\SpecificPairBacktestResult;
 use App\Feature\Backtest\Process\SpecificPairBacktestProcess;
-use App\Feature\CashFlows\Action\LoadMarketPairCashFlowsForBacktestAction;
 use App\Feature\MarketPairs\Data\InvalidCfdContractSpecification;
-use App\Feature\MarketPairs\Repository\MarketPairRepository;
+use App\Feature\MarketPairs\Data\NoMarketPriceData;
 use Illuminate\Validation\ValidationException;
-use Nikaido\Strategy\Models\CashFlowDataCollection;
 
 class RunSpecificPairBacktestAction
 {
     public function __construct(
-        private readonly MarketPairRepository $marketPairs,
         private readonly SpecificPairBacktestProcess $backtest,
-        private readonly LoadMarketPairCashFlowsForBacktestAction $loadCashFlows,
     ) {}
 
     public function execute(SpecificPairTestConfig $config): SpecificPairBacktestResult
     {
+        if ($config->marketPairId === null || $config->timeframeTypeId === null) {
+            throw ValidationException::withMessages([
+                'market_pair_id' => 'A market pair and timeframe are required to run this backtest.',
+            ]);
+        }
+
         try {
-            $marketData = $this->marketPairs->findWithPricesBetween(
-                $config->base,
-                $config->quote,
-                $config->from,
-                $config->to,
-                $config->timeframeTypeId,
-                $config->marketPairId,
-            );
+            $result = $this->backtest->executeDatabaseBacktest($config, $config->marketPairId);
         } catch (InvalidCfdContractSpecification) {
             throw ValidationException::withMessages([
                 'market_pair_id' => 'The selected pair has an incomplete or invalid CFD contract profile. Edit the pair in Market Pairs and complete all CFD contract fields before running this backtest.',
             ]);
-        }
-
-        if ($marketData->hasCandlesInRange === false
-            || ($marketData->hasCandlesInRange === null && $marketData->candles->isEmpty())) {
+        } catch (NoMarketPriceData $exception) {
             throw ValidationException::withMessages([
-                'from' => 'No market price candles were found for this pair, timeframe, and date range.',
+                'from' => $exception->getMessage(),
             ]);
         }
-
-        $cashFlows = $config->includeCashFlows
-            ? $this->loadCashFlows->execute((int) $marketData->marketPairId, $config->from, $config->to)
-            : new CashFlowDataCollection;
-
-        $result = $this->backtest->execute($config, $marketData, $cashFlows);
         if ($result->decisions->isEmpty()) {
             throw ValidationException::withMessages([
-                'from' => 'No candles fall within the selected active hours and days.',
+                'from' => 'No candles were found within the selected date range, active hours, and days.',
             ]);
         }
 

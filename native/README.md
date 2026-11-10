@@ -54,9 +54,19 @@ backtest execution and Monte Carlo evaluation.
 compatibility operations, preload integration, and ABI-level tests.
 `cmake/` contains shared native build configuration.
 Shared numerical primitives live under `shared/`; the built-in strategy remains
-independent of Laravel in `src/`. Native code must not load data, access a
-database, or make network requests. Laravel prepares complete input snapshots
-and translates FFI results into application data.
+independent of Laravel in `src/`. Backtest database access belongs in the
+module's repository and uses the resolved connection options supplied at the
+boundary. Repositories load data in bulk before the event loop; Native code
+must not call Laravel, PHP, or HTTP services during execution.
+
+`modules/backtest/Repository/BacktestDataRepository` provides ORM queries for
+market-pair contract data, up to 200 warm-up candles, the selected candle
+range, and eligible cash flows. The Laravel adapter sends the resolved MySQL
+connection, pair/timeframe IDs, date range, and execution config in one FFI
+request. Native loads the snapshot and completes the simulation without further
+PHP communication. The returned C ABI still transfers candle, decision, order,
+fill, cash-flow, and summary arrays to PHP; Native result persistence and a
+summary-only return contract remain incomplete.
 
 ## Build and tests
 
@@ -92,7 +102,8 @@ The built-in single-pair backtest path requires the native runtime and does not
 fall back to PHP execution. Run `php artisan nikaido:setup` again after changing
 native sources or building for a different deployment image.
 
-ABI version 32 adds a versioned binary request envelope:
+ABI version 33 adds a database-backed backtest operation to the versioned
+binary request envelope:
 
 ```c
 int32_t nikaido_execute(const NkbApiRequest* request,

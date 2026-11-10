@@ -8,7 +8,9 @@ use App\Feature\Backtest\Config\SpecificPairTestConfig;
 use App\Feature\Backtest\Config\TradeCostComponentConfig;
 use App\Feature\Backtest\Data\MarketTypeBacktests\PortfolioCapitalEvent;
 use App\Feature\Evaluation\Data\MonteCarloTrade;
+use App\Feature\MarketPairs\Data\InvalidCfdContractSpecification;
 use App\Feature\MarketPairs\Data\MarketPairMarketData;
+use App\Feature\MarketPairs\Data\NoMarketPriceData;
 use App\Feature\MarketPrice\Model\MarketPrice;
 use Exact\Collection\Vec;
 use FFI;
@@ -27,7 +29,7 @@ use UnexpectedValueException;
 
 final class NativeKernel
 {
-    private const ABI_VERSION = 32;
+    private const ABI_VERSION = 33;
 
     private const BACKTEST_CANDLE_BATCH_SIZE = 2048;
 
@@ -229,6 +231,7 @@ final class NativeKernel
             }
             FFI::memcpy($input[$index]->timestamp, $timestamp."\0", strlen($timestamp) + 1);
             $input[$index]->timestamp_micros = $this->timestampMicros($candle->price_date);
+            $input[$index]->id = (int) $candle->id;
         }
 
         $nativeConfig = $ffi->new('NkbBacktestRuntimeConfig');
@@ -391,6 +394,7 @@ final class NativeKernel
                 'take_profit_distance' => (float) $row->take_profit_distance,
             ];
         }
+
         $orderRows = [];
         for ($index = 0; $index < $summary->order_count; $index++) {
             $row = $orders[$index];
@@ -491,6 +495,346 @@ final class NativeKernel
     /**
      * @param  Vec<MarketPrice>  $candles
      */
+    /**
+     * Load database data and execute the complete backtest in one Native call.
+     *
+     * @return array{
+     *     result: array<string, mixed>,
+     *     candles: list<array<string, int|float|string|null>>,
+     *     contract: array<string, int|float>,
+     *     quantity_unit: string,
+     *     contract_size: float
+     * }
+     */
+    public function runDatabaseBacktest(
+        SpecificPairTestConfig $config,
+        int $marketPairId,
+    ): array {
+        if ($marketPairId < 1 || $config->timeframeTypeId === null) {
+            throw new InvalidArgumentException('Database-backed backtests require pair and timeframe IDs.');
+        }
+
+        $ffi = $this->ffi();
+        $nativeConfig = $ffi->new('NkbBacktestRuntimeConfig');
+        $window = $config->activeSchedule->nativeWindowMinutes();
+        $nativeConfig->from_timestamp_micros = $this->timestampMicros($config->from);
+        $nativeConfig->to_timestamp_micros = $this->timestampMicros($config->to);
+        $nativeConfig->active_from_minute = $window['from'];
+        $nativeConfig->active_until_minute = $window['until'];
+        $nativeConfig->excluded_weekdays_mask = array_reduce(
+            $config->excludedDays->toArray(),
+            static fn (int $mask, int $day): int => $mask | (1 << ($day - 1)),
+            0,
+        );
+        $nativeConfig->initial_capital = $config->initialCapital;
+        $nativeConfig->partial_fill_enabled = $config->partialFill->enabled ? 1 : 0;
+        $nativeConfig->partial_fill_mode = $config->partialFill->mode->value === 'volume' ? 1 : 0;
+        $nativeConfig->unfilled_order_policy = $config->partialFill->unfilledOrderPolicy->value === 'cancel' ? 1 : 0;
+        $nativeConfig->partial_fill_ratio = $config->partialFill->ratio;
+        $nativeConfig->max_participation_rate = $config->partialFill->maxParticipationRate;
+        $nativeConfig->slippage_enabled = $config->slippage->enabled ? 1 : 0;
+        $nativeConfig->slippage_mode = match ($config->slippage->mode->value) {
+            'fixed' => 0,
+            'dynamic' => 1,
+            'random' => 2,
+        };
+        $nativeConfig->slippage_direction = $config->slippage->direction->value === 'random' ? 1 : 0;
+        $nativeConfig->slippage_distribution = $config->slippage->distribution->value === 'normal' ? 1 : 0;
+        $nativeConfig->pip_size = $config->slippage->pipSize
+            ?? (strtoupper($config->quote) === 'JPY' ? 0.01 : 0.0001);
+        $nativeConfig->fixed_slippage = $config->slippage->fixedSlippage;
+        $nativeConfig->minimum_slippage = $config->slippage->minimumSlippage;
+        $nativeConfig->maximum_slippage = $config->slippage->maximumSlippage;
+        $nativeConfig->slippage_mean = $config->slippage->mean;
+        $nativeConfig->slippage_standard_deviation = $config->slippage->standardDeviation;
+        $nativeConfig->base_slippage = $config->slippage->baseSlippage;
+        $nativeConfig->volatility_factor = $config->slippage->volatilityFactor;
+        $nativeConfig->volume_impact_factor = $config->slippage->volumeImpactFactor;
+        $nativeConfig->spread_factor = $config->slippage->spreadFactor;
+        $nativeConfig->random_seed = $config->slippage->randomSeed ?? random_int(1, 2_147_483_647);
+        $nativeConfig->trade_costs_enabled = $config->tradeCosts->enabled ? 1 : 0;
+        $nativeConfig->cash_flows_enabled = $config->includeCashFlows ? 1 : 0;
+
+        $costNames = [
+            'commission', 'exchange_fee', 'clearing_fee', 'regulatory_fee',
+            'transaction_tax', 'borrow_fee', 'financing_fee',
+        ];
+        $costMethodCodes = [
+            'per_order' => 0,
+            'transaction_value_percent' => 1,
+            'per_quantity' => 2,
+            'daily_notional_percent' => 3,
+        ];
+        $costSideCodes = ['both' => 0, 'entry' => 1, 'exit' => 2];
+        foreach ($config->tradeCosts->components() as $name => $component) {
+            $index = array_search($name, $costNames, true);
+            $nativeConfig->trade_cost_rates[$index] = $component->rate;
+            $nativeConfig->trade_cost_methods[$index] = $costMethodCodes[$component->method];
+            $nativeConfig->trade_cost_component_enabled[$index] = $component->enabled ? 1 : 0;
+            $nativeConfig->trade_cost_applies_to[$index] = $costSideCodes[$component->appliesTo];
+        }
+
+        $connectionName = $this->setting('database.default');
+        $connection = $this->setting('database.connections.'.$connectionName, []);
+        if (($connection['driver'] ?? null) !== 'mysql') {
+            throw new RuntimeException('Native database backtests currently require the MySQL connection driver.');
+        }
+        foreach (['host', 'database', 'username', 'password', 'port'] as $required) {
+            if (! array_key_exists($required, $connection)) {
+                throw new RuntimeException("Resolved database connection is missing {$required}.");
+            }
+        }
+
+        $input = $ffi->new('NkbApiDatabaseBacktestRunInput');
+        $nativeStrings = [];
+        foreach ([
+            'host' => (string) $connection['host'],
+            'username' => (string) $connection['username'],
+            'password' => (string) $connection['password'],
+            'database' => (string) $connection['database'],
+            'from' => $config->from->format('Y-m-d H:i:s.u'),
+            'to' => $config->to->format('Y-m-d H:i:s.u'),
+        ] as $field => $value) {
+            $nativeStrings[$field] = $ffi->new('char['.(strlen($value) + 1).']');
+            FFI::memcpy($nativeStrings[$field], $value."\0", strlen($value) + 1);
+            $input->{$field} = FFI::addr($nativeStrings[$field][0]);
+        }
+        $input->port = (int) $connection['port'];
+        $input->market_pair_id = $marketPairId;
+        $input->timeframe_type_id = $config->timeframeTypeId;
+        $input->config = $nativeConfig;
+
+        $output = $ffi->new('NkbApiDatabaseBacktestRunOutput');
+        $request = $ffi->new('NkbApiRequest');
+        $request->version = $ffi->NKB_API_VERSION;
+        $request->module = $ffi->NKB_API_MODULE_BACKTEST;
+        $request->operation = $ffi->NKB_API_OPERATION_RUN_DATABASE_BACKTEST;
+        $request->input = $ffi->cast('const void *', FFI::addr($input));
+        $request->input_size = FFI::sizeof($input);
+        $response = $ffi->new('NkbApiResponse');
+        $response->output = $ffi->cast('void *', FFI::addr($output));
+        $response->output_capacity = FFI::sizeof($output);
+
+        $status = $ffi->nikaido_execute(FFI::addr($request), FFI::addr($response));
+        if ($status === $ffi->NKB_STATUS_INVALID_CONTRACT_SPECIFICATION) {
+            throw new InvalidCfdContractSpecification(
+                'The selected pair has an incomplete or invalid CFD contract profile.',
+            );
+        }
+        if ($status === $ffi->NKB_STATUS_NO_MARKET_DATA) {
+            throw new NoMarketPriceData(
+                'No market price candles were found for this pair, timeframe, and date range.',
+            );
+        }
+        $this->assertSuccess($status, 'one-shot database backtest execution');
+
+        try {
+            return $this->readDatabaseBacktestOutput($ffi, $output, $costNames);
+        } finally {
+            foreach ([
+                $output->candles,
+                $output->decisions,
+                $output->orders,
+                $output->fills,
+                $output->cash_flow_events,
+            ] as $allocated) {
+                if (! FFI::isNull($allocated)) {
+                    FFI::free($allocated);
+                }
+            }
+        }
+    }
+
+    /**
+     * @param  list<string>  $costNames
+     * @return array<string, mixed>
+     */
+    private function readDatabaseBacktestOutput(FFI $ffi, CData $output, array $costNames): array
+    {
+        $candles = [];
+        for ($index = 0; $index < $output->candle_count; $index++) {
+            $row = $output->candles[$index];
+            $timestamp = FFI::string($row->timestamp);
+            $candles[] = [
+                'id' => (int) $row->id,
+                'price_date' => $timestamp,
+                'open' => $this->nullableNativeNumber((float) $row->candle->open),
+                'high' => $this->nullableNativeNumber((float) $row->candle->high),
+                'low' => $this->nullableNativeNumber((float) $row->candle->low),
+                'close' => $this->nullableNativeNumber((float) $row->candle->close),
+                'bid_open' => $this->nullableNativeNumber((float) $row->candle->bid_open),
+                'bid_high' => $this->nullableNativeNumber((float) $row->candle->bid_high),
+                'bid_low' => $this->nullableNativeNumber((float) $row->candle->bid_low),
+                'bid_close' => $this->nullableNativeNumber((float) $row->candle->bid_close),
+                'ask_open' => $this->nullableNativeNumber((float) $row->candle->ask_open),
+                'ask_high' => $this->nullableNativeNumber((float) $row->candle->ask_high),
+                'ask_low' => $this->nullableNativeNumber((float) $row->candle->ask_low),
+                'ask_close' => $this->nullableNativeNumber((float) $row->candle->ask_close),
+                'volume' => $this->nullableNativeNumber((float) $row->candle->volume),
+                'volume_type' => match ((int) $row->candle->volume_type) {
+                    1 => 'traded',
+                    2 => 'tick',
+                    0 => null,
+                    default => 'unknown',
+                },
+            ];
+        }
+
+        $decisions = [];
+        for ($index = 0; $index < $output->decision_count; $index++) {
+            $row = $output->decisions[$index];
+            $decisions[] = [
+                'timestamp' => FFI::string($row->timestamp),
+                'phase' => (int) $row->phase,
+                'is_active' => (int) $row->is_active,
+                'signal' => (int) $row->signal,
+                'has_stop_loss' => (int) $row->has_stop_loss,
+                'stop_loss' => (float) $row->stop_loss,
+                'has_take_profit' => (int) $row->has_take_profit,
+                'take_profit' => (float) $row->take_profit,
+                'has_quantity' => (int) $row->has_quantity,
+                'quantity' => (float) $row->quantity,
+                'entry_status' => (int) $row->entry_status,
+                'rejection_reason' => (int) $row->rejection_reason,
+                'mid' => $this->nullableNativeNumber((float) $row->mid),
+                'source_high' => $this->nullableNativeNumber((float) $row->source_high),
+                'source_low' => $this->nullableNativeNumber((float) $row->source_low),
+                'bid' => $this->nullableNativeNumber((float) $row->bid),
+                'ask' => $this->nullableNativeNumber((float) $row->ask),
+                'volume' => $this->nullableNativeNumber((float) $row->volume),
+                'volume_type' => (int) $row->volume_type,
+                'observation_order_id' => (int) $row->observation_order_id,
+                'has_observed_price' => (int) $row->has_observed_price,
+                'observed_price' => (float) $row->observed_price,
+                'observed_price_source' => (int) $row->observed_price_source,
+                'update_adverse' => (int) $row->update_adverse,
+                'adverse_price' => (float) $row->adverse_price,
+                'adverse_source' => (int) $row->adverse_source,
+                'update_favorable' => (int) $row->update_favorable,
+                'favorable_price' => (float) $row->favorable_price,
+                'favorable_source' => (int) $row->favorable_source,
+                'update_stop_loss_distance' => (int) $row->update_stop_loss_distance,
+                'stop_loss_distance' => (float) $row->stop_loss_distance,
+                'update_take_profit_distance' => (int) $row->update_take_profit_distance,
+                'take_profit_distance' => (float) $row->take_profit_distance,
+            ];
+        }
+        $orders = [];
+        for ($index = 0; $index < $output->order_count; $index++) {
+            $row = $output->orders[$index];
+            $orders[] = [
+                'id' => (int) $row->id,
+                'signal' => (int) $row->signal,
+                'is_closed' => (int) $row->is_closed,
+                'open_timestamp' => FFI::string($row->open_timestamp),
+                'close_timestamp' => FFI::string($row->close_timestamp),
+                'entry_price' => (float) $row->entry_price,
+                'close_price' => (float) $row->close_price,
+                'stop_loss' => (float) $row->stop_loss,
+                'take_profit' => (float) $row->take_profit,
+                'strategy_quantity' => (float) $row->strategy_quantity,
+                'quantity_multiplier' => (float) $row->quantity_multiplier,
+                'pnl_multiplier' => (float) $row->pnl_multiplier,
+                'requested_position_size' => (float) $row->requested_position_size,
+                'position_size' => (float) $row->position_size,
+                'remaining_entry_quantity' => (float) $row->remaining_entry_quantity,
+                'remaining_position_size' => (float) $row->remaining_position_size,
+                'closed_position_size' => (float) $row->closed_position_size,
+                'cancelled_entry_quantity' => (float) $row->cancelled_entry_quantity,
+                'cancelled_exit_quantity' => (float) $row->cancelled_exit_quantity,
+                'requested_risk_amount' => (float) $row->requested_risk_amount,
+                'risk_amount' => (float) $row->risk_amount,
+                'requested_initial_margin' => (float) $row->requested_initial_margin,
+                'capital_at_open' => (float) $row->capital_at_open,
+                'capital_after_close' => (float) $row->capital_after_close,
+                'gross_realized_profit_loss' => (float) $row->gross_realized_profit_loss,
+                'realized_profit_loss' => (float) $row->realized_profit_loss,
+                'profit_loss' => (float) $row->profit_loss,
+                'close_reason' => (int) $row->close_reason,
+                'entry_price_source' => (int) $row->entry_price_source,
+                'pending_exit_reason' => (int) $row->pending_exit_reason,
+                'pending_exit_quantity' => (float) $row->pending_exit_quantity,
+                'first_fill_index' => (int) $row->first_fill_index,
+                'fill_count' => (int) $row->fill_count,
+                'trade_cost_totals' => $this->nativeDoubleArray($row->trade_cost_totals, count($costNames)),
+                'entry_decision_index' => (int) $row->entry_decision_index,
+            ];
+        }
+        $fills = [];
+        for ($index = 0; $index < $output->fill_count; $index++) {
+            $row = $output->fills[$index];
+            $fills[] = [
+                'order_id' => (int) $row->order_id,
+                'kind' => (int) $row->kind,
+                'price_source' => (int) $row->price_source,
+                'phase' => (int) $row->phase,
+                'reason' => (int) $row->reason,
+                'timestamp' => FFI::string($row->timestamp),
+                'quantity' => (float) $row->quantity,
+                'requested_quantity' => (float) $row->requested_quantity,
+                'remaining_quantity' => (float) $row->remaining_quantity,
+                'fill_ratio' => (float) $row->fill_ratio,
+                'status' => (int) $row->status,
+                'price' => (float) $row->price,
+                'gross_profit_loss' => (float) $row->gross_profit_loss,
+                'net_profit_loss' => (float) $row->net_profit_loss,
+                'capital_after' => (float) $row->capital_after,
+                'trade_costs' => $this->nativeDoubleArray($row->trade_costs, count($costNames)),
+            ];
+        }
+        $cashFlows = [];
+        for ($index = 0; $index < $output->cash_flow_event_count; $index++) {
+            $row = $output->cash_flow_events[$index];
+            $cashFlows[] = [
+                'event_id' => (int) $row->event_id,
+                'event_type' => (int) $row->event_type,
+                'status' => (int) $row->status,
+                'ex_date_timestamp_micros' => (int) $row->ex_date_timestamp_micros,
+                'available_timestamp_micros' => (int) $row->available_timestamp_micros,
+                'order_id' => (int) $row->order_id,
+                'timestamp_micros' => (int) $row->timestamp_micros,
+                'quantity' => (float) $row->quantity,
+                'amount_per_unit' => (float) $row->amount_per_unit,
+                'amount' => (float) $row->amount,
+            ];
+        }
+
+        return [
+            'result' => [
+                'decisions' => $decisions,
+                'orders' => $orders,
+                'fills' => $fills,
+                'cashFlows' => $cashFlows,
+                'summary' => [
+                    'initial_capital' => (float) $output->result->initial_capital,
+                    'ending_capital' => (float) $output->result->ending_capital,
+                    'gross_realized_profit_loss' => (float) $output->result->gross_realized_profit_loss,
+                    'realized_profit_loss' => (float) $output->result->realized_profit_loss,
+                    'total_trade_costs' => (float) $output->result->total_trade_costs,
+                    'total_cash_flows' => (float) $output->result->total_cash_flows,
+                    'processed_event_count' => (int) $output->result->processed_event_count,
+                ],
+            ],
+            'candles' => $candles,
+            'contract' => [
+                'contract_size' => (float) $output->contract_size,
+                'tick_size' => (float) $output->tick_size,
+                'tick_value' => (float) $output->tick_value,
+                'minimum_quantity' => (float) $output->minimum_quantity,
+                'quantity_step' => (float) $output->quantity_step,
+                'initial_margin_rate' => (float) $output->initial_margin_rate,
+                'pnl_currency' => 'USD',
+            ],
+            'quantity_unit' => match ((int) $output->quantity_unit) {
+                0 => 'units',
+                1 => 'contract',
+                2 => 'lot',
+                default => throw new UnexpectedValueException('Native returned an unsupported quantity unit.'),
+            },
+            'contract_size' => (float) $output->contract_size,
+        ];
+    }
+
     public function buildIntrabar(Vec $candles): ?CData
     {
         $count = $candles->count();
@@ -1782,6 +2126,7 @@ final class NativeKernel
             } NkbCandle;
             typedef struct {
                 NkbCandle candle; char timestamp[32]; int64_t timestamp_micros;
+                uint64_t id;
             } NkbBacktestInputCandle;
             typedef struct {
                 int64_t id; int32_t event_type; int32_t status;
@@ -2018,7 +2363,10 @@ final class NativeKernel
                 NKB_API_VERSION = 1,
                 NKB_API_MODULE_BACKTEST = 1,
                 NKB_API_MODULE_EVALUATION = 2,
-                NKB_API_OPERATION_RUN = 1
+                NKB_API_OPERATION_RUN = 1,
+                NKB_API_OPERATION_RUN_DATABASE_BACKTEST = 2,
+                NKB_STATUS_INVALID_CONTRACT_SPECIFICATION = 14,
+                NKB_STATUS_NO_MARKET_DATA = 15
             };
             typedef struct {
                 const NkbBacktestInputCandle* candles; uint64_t candle_count;
@@ -2033,6 +2381,24 @@ final class NativeKernel
                 uint64_t cash_flow_event_capacity;
                 NkbBacktestRuntimeResult* result;
             } NkbApiBacktestRunOutput;
+            typedef struct {
+                const char* host; const char* username; const char* password;
+                const char* database; uint32_t port; uint64_t market_pair_id;
+                uint64_t timeframe_type_id; const char* from; const char* to;
+                NkbBacktestRuntimeConfig config;
+            } NkbApiDatabaseBacktestRunInput;
+            typedef struct {
+                NkbBacktestInputCandle* candles; uint64_t candle_count;
+                NkbBacktestRuntimeDecision* decisions; uint64_t decision_count;
+                NkbBacktestRuntimeOrder* orders; uint64_t order_count;
+                NkbBacktestRuntimeFill* fills; uint64_t fill_count;
+                NkbBacktestRuntimeCashFlow* cash_flow_events;
+                uint64_t cash_flow_event_count;
+                NkbBacktestRuntimeResult result; double contract_size;
+                double tick_size; double tick_value; double minimum_quantity;
+                double quantity_step; double initial_margin_rate;
+                int32_t quantity_unit;
+            } NkbApiDatabaseBacktestRunOutput;
             typedef struct {
                 const double* profit_loss; const double* capital_at_open;
                 uint64_t trade_count; uint64_t simulation_count;

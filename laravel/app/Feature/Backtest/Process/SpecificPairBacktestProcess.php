@@ -15,6 +15,7 @@ use App\Feature\Backtest\Data\SpecificPairBacktestResult;
 use App\Feature\Backtest\Data\StressTestPriceSource;
 use App\Feature\Backtest\Data\StressTestTimestamp;
 use App\Feature\MarketPairs\Data\MarketPairMarketData;
+use App\Feature\MarketPairs\Data\MarketPairQuantityUnit;
 use App\Feature\MarketPrice\Model\MarketPrice;
 use App\Platform\Native\NativeKernel;
 use Exact\Collection\Vec;
@@ -52,7 +53,34 @@ class SpecificPairBacktestProcess
             $marketData,
             $quantityUnit,
             $configuredQuantityMultiplier,
-            $cashFlows,
+        );
+    }
+
+    public function executeDatabaseBacktest(
+        SpecificPairTestConfig $config,
+        int $marketPairId,
+    ): SpecificPairBacktestResult {
+        $native = ($this->native ?? new NativeKernel)->runDatabaseBacktest($config, $marketPairId);
+        $candles = [];
+        foreach ($native['candles'] as $attributes) {
+            $candle = new MarketPrice;
+            $candle->setRawAttributes($attributes, true);
+            $candles[] = $candle;
+        }
+
+        $marketData = new MarketPairMarketData(
+            candles: Vec::fromArray($candles),
+            quantityUnit: MarketPairQuantityUnit::from($native['quantity_unit']),
+            contractSize: (string) $native['contract_size'],
+            marketPairId: $marketPairId,
+        );
+
+        return $this->mapNativeResult(
+            $native['result'],
+            $config,
+            $marketData,
+            $native['quantity_unit'],
+            (string) $native['contract_size'],
         );
     }
 
@@ -71,7 +99,6 @@ class SpecificPairBacktestProcess
         MarketPairMarketData $marketData,
         string $quantityUnit,
         string $configuredQuantityMultiplier,
-        CashFlowDataCollection $cashFlows,
     ): SpecificPairBacktestResult {
         $phases = IntrabarPhase::cases();
         $expectedEventCount = $marketData->candles->count() * count($phases);
@@ -292,19 +319,20 @@ class SpecificPairBacktestProcess
             }
         }
 
-        $cashFlowLookup = [];
-        foreach ($cashFlows->availableAt($config->to) as $cashFlow) {
-            $cashFlowLookup[$cashFlow->id] = $cashFlow;
-        }
         $cashFlowRows = [];
         foreach ($nativeResult['cashFlows'] as $row) {
-            $cashFlow = $cashFlowLookup[$row['event_id']] ?? throw new UnexpectedValueException(
-                'The native backtest returned an unknown cash-flow event.',
-            );
             $cashFlowRows[] = [
                 'event_id' => $row['event_id'],
-                'event_type' => $cashFlow->eventType,
-                'ex_date' => $cashFlow->exDate?->format('Y-m-d H:i:s'),
+                'event_type' => match ((int) $row['event_type']) {
+                    1 => 'dividend_adjustment',
+                    default => throw new UnexpectedValueException('The native backtest returned an unsupported cash-flow event type.'),
+                },
+                'ex_date' => $row['ex_date_timestamp_micros'] > 0
+                    ? $this->nativeTimestampMicros(
+                        $row['ex_date_timestamp_micros'],
+                        $config->from->getTimezone(),
+                    )
+                    : null,
                 'recognized_at' => $this->nativeTimestampMicros(
                     $row['timestamp_micros'],
                     $config->from->getTimezone(),

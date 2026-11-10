@@ -4,28 +4,18 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
-use App\Feature\Backtest\Action\RunSpecificPairBacktestAction;
-use App\Feature\Backtest\Config\SpecificPairTestConfig;
-use App\Feature\Backtest\Process\SpecificPairBacktestProcess;
-use App\Feature\CashFlows\Action\LoadMarketPairCashFlowsForBacktestAction;
 use App\Feature\Fundamentals\Action\LoadFundamentalDataForBacktestAction;
 use App\Feature\Fundamentals\Model\Fundamental;
 use App\Feature\Fundamentals\Model\FundamentalContent;
 use App\Feature\Fundamentals\Model\FundamentalImportSession;
 use App\Feature\MarketPairs\Model\MarketPair;
-use App\Feature\MarketPairs\Repository\MarketPairRepository;
 use App\Feature\MarketPrice\Model\MarketPrice;
 use App\Feature\MarketTypes\Model\MarketType;
 use App\Feature\Timeframes\Model\TimeframeType;
-use App\Platform\Strategy\Strategy;
 use DateTimeImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use Nikaido\Strategy\Enums\IntrabarPhase;
-use Nikaido\Strategy\Enums\StrategySignal;
-use Nikaido\Strategy\Models\StrategyDecision;
-use Nikaido\Strategy\Models\StrategyExecutionContext;
 use Tests\TestCase;
 
 class FundamentalFeatureTest extends TestCase
@@ -177,7 +167,7 @@ class FundamentalFeatureTest extends TestCase
         }
     }
 
-    public function test_point_in_time_fundamental_data_is_related_and_loaded_once_before_replay(): void
+    public function test_point_in_time_fundamental_data_is_loaded_once_for_a_pair(): void
     {
         $type = MarketType::create(['name' => 'Forex']);
         $timeframe = TimeframeType::create(['name' => '1h']);
@@ -193,9 +183,6 @@ class FundamentalFeatureTest extends TestCase
         $this->content($economy, 'CPI', '2020-02-01', '2020-03-10 00:00:00', 2.4);
         $this->content($economy, 'GDP', '2020-01-01', null, ['rate' => 1.5]);
         $this->content($unrelated, 'CPI', '2020-01-01', '2020-01-02 00:00:00', 9.9);
-        $this->price($pair, $timeframe, '2020-02-10 00:00:00');
-        $this->price($pair, $timeframe, '2020-03-10 00:00:00');
-
         $observationsQueried = 0;
         DB::listen(static function ($query) use (&$observationsQueried): void {
             if (str_contains($query->sql, 'fundamental_contents')) {
@@ -203,64 +190,34 @@ class FundamentalFeatureTest extends TestCase
             }
         });
 
-        $strategy = new class((int) $economy->id) extends Strategy
-        {
-            /** @var list<?float> */
-            public array $latestCpiByCandle = [];
-
-            public ?StrategyExecutionContext $context = null;
-
-            public function __construct(private readonly int $fundamentalId) {}
-
-            public function execute(iterable $candles, StrategyExecutionContext $context, ?array $state = null): iterable
-            {
-                $this->context = $context;
-                $decisions = [];
-                foreach ($candles as $index => $event) {
-                    $economy = $context->fundamentals()->get($this->fundamentalId);
-                    $latest = $economy?->latestAvailable('CPI', $event->current->timestamp);
-                    if ($event->current->phase === IntrabarPhase::Open) {
-                        $this->latestCpiByCandle[] = $latest === null ? null : (float) $latest->value;
-                    }
-                    $decisions[$index] = new StrategyDecision(StrategySignal::None, null, null);
-                }
-
-                return $decisions;
-            }
-        };
-        $config = new SpecificPairTestConfig(
-            base: $pair->base,
-            quote: $pair->quote,
-            from: new DateTimeImmutable('2020-02-10 00:00:00'),
-            to: new DateTimeImmutable('2020-03-10 23:59:59'),
-            activeFrom: false,
-            activeUntil: false,
-            timeframeTypeId: $timeframe->id,
-            marketPairId: $pair->id,
+        $fundamentals = app(LoadFundamentalDataForBacktestAction::class)->execute(
+            (int) $pair->id,
+            new DateTimeImmutable('2020-02-10 00:00:00'),
+            new DateTimeImmutable('2020-03-10 23:59:59'),
         );
+        $economyData = $fundamentals->get((int) $economy->id);
 
-        $result = (new RunSpecificPairBacktestAction(
-            app(MarketPairRepository::class),
-            new SpecificPairBacktestProcess($strategy),
-            app(LoadFundamentalDataForBacktestAction::class),
-            app(LoadMarketPairCashFlowsForBacktestAction::class),
-        ))->execute($config);
-
-        $this->assertCount(0, $result->orders);
-        $this->assertSame([2.1, 2.4], $strategy->latestCpiByCandle);
-        $this->assertSame(1, count($strategy->context->fundamentals()->all()));
-        $this->assertNull($strategy->context->fundamentals()->get(999));
-        $this->assertCount(1, $strategy->context->fundamentals()->get($economy->id)->observations(
+        $this->assertSame(1, count($fundamentals->all()));
+        $this->assertNull($fundamentals->get(999));
+        $this->assertSame(2.1, (float) $economyData->latestAvailable(
+            'CPI',
+            new DateTimeImmutable('2020-02-15'),
+        )->value);
+        $this->assertSame(2.4, (float) $economyData->latestAvailable(
+            'CPI',
+            new DateTimeImmutable('2020-03-10'),
+        )->value);
+        $this->assertCount(1, $economyData->observations(
             'CPI',
             new DateTimeImmutable('2020-02-15'),
         ));
-        $this->assertFalse($strategy->context->fundamentals()->get($economy->id)->has('GDP', new DateTimeImmutable('2020-04-01')));
-        $this->assertNull($strategy->context->fundamentals()->get($economy->id)->valueAt(
+        $this->assertFalse($economyData->has('GDP', new DateTimeImmutable('2020-04-01')));
+        $this->assertNull($economyData->valueAt(
             'CPI',
             new DateTimeImmutable('2020-02-01'),
             new DateTimeImmutable('2020-02-15'),
         ));
-        $this->assertSame(1, $observationsQueried, 'Fundamental observations should be fetched once, not once per candle.');
+        $this->assertSame(1, $observationsQueried, 'Fundamental observations should be fetched in one bulk query.');
     }
 
     public function test_unreleased_fundamentals_are_never_passed_to_strategy_context(): void

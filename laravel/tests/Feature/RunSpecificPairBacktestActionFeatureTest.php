@@ -11,15 +11,9 @@ use App\Feature\MarketPairs\Model\MarketPair;
 use App\Feature\MarketPrice\Model\MarketPrice;
 use App\Feature\MarketTypes\Model\MarketType;
 use App\Feature\Timeframes\Model\TimeframeType;
-use App\Platform\Strategy\Strategy;
 use DateTimeImmutable;
-use Exact\Collection\Vec;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
-use Mockery;
-use Nikaido\Strategy\Enums\StrategySignal;
-use Nikaido\Strategy\Models\StrategyDecision;
-use Nikaido\Strategy\Models\StrategyExecutionContext;
 use Tests\TestCase;
 
 class RunSpecificPairBacktestActionFeatureTest extends TestCase
@@ -105,39 +99,30 @@ class RunSpecificPairBacktestActionFeatureTest extends TestCase
             'quote' => 'USD',
             ...$this->cfdProfile(),
         ]);
-        foreach (['2026-03-01 00:00:00', '2026-03-02 00:00:00', '2026-03-03 00:00:00'] as $timestamp) {
-            $this->createCandle($pair, $timestamp, $timeframe->id);
+        for ($index = 0; $index < 250; $index++) {
+            $close = $index < 205
+                ? 100 - $index * 0.05
+                : ($index === 205 ? 110 : 110 + ($index - 205) * 2);
+            $timestamp = (new DateTimeImmutable('2026-03-01 00:00:00'))
+                ->modify("+{$index} minutes")
+                ->format('Y-m-d H:i:s');
+            $this->createCandle($pair, $timestamp, $timeframe->id, $close);
         }
         MarketPairCashFlow::query()->create([
             'market_pair_id' => $pair->id,
             'event_type' => 'dividend_adjustment',
             'amount_per_unit' => '0.500000000000',
-            'announced_at' => '2026-03-01 00:00:00',
-            'available_at' => '2026-03-01 00:00:00',
-            'ex_date' => '2026-03-02 00:00:00',
+            'announced_at' => '2026-03-01 03:26:00',
+            'available_at' => '2026-03-01 03:26:00',
+            'ex_date' => '2026-03-01 03:27:00',
             'status' => 'confirmed',
         ]);
-
-        $strategy = Mockery::mock(Strategy::class);
-        $strategy->shouldReceive('execute')
-            ->once()
-            ->withArgs(function (iterable $candles, StrategyExecutionContext $context): bool {
-                $this->assertCount(1, $context->cashFlows()->availableAt(new DateTimeImmutable('2026-03-02 00:00:00')));
-
-                return true;
-            })
-            ->andReturn(Vec::fromArray([
-                new StrategyDecision(StrategySignal::Long, 0.9, 1.3, 10),
-                new StrategyDecision(StrategySignal::None, null, null),
-                new StrategyDecision(StrategySignal::Close, null, null),
-            ]));
-        $this->app->instance(Strategy::class, $strategy);
 
         $result = app(RunSpecificPairBacktestAction::class)->execute(new SpecificPairTestConfig(
             base: 'AAPL',
             quote: 'USD',
             from: new DateTimeImmutable('2026-03-01 00:00:00'),
-            to: new DateTimeImmutable('2026-03-03 23:59:59'),
+            to: new DateTimeImmutable('2026-03-01 04:10:00'),
             activeFrom: false,
             activeUntil: false,
             timeframeTypeId: $timeframe->id,
@@ -147,10 +132,12 @@ class RunSpecificPairBacktestActionFeatureTest extends TestCase
         ));
 
         $this->assertCount(1, $result->cashFlows);
-        $this->assertSame(5.0, $result->cashFlows->first()['amount']);
-        $this->assertSame(
-            $result->initialCapital + $result->orders->first()->realizedProfitLoss + 5.0,
+        $cashFlowAmount = $result->cashFlows->first()['amount'];
+        $this->assertGreaterThan(0, $cashFlowAmount);
+        $this->assertEqualsWithDelta(
+            $result->initialCapital + $result->orders->first()->realizedProfitLoss + $cashFlowAmount,
             $result->endingCapital,
+            0.00000001,
         );
     }
 
@@ -218,24 +205,30 @@ class RunSpecificPairBacktestActionFeatureTest extends TestCase
         }
     }
 
-    private function createCandle(MarketPair $pair, string $timestamp, int $timeframeTypeId = 1): MarketPrice
-    {
+    private function createCandle(
+        MarketPair $pair,
+        string $timestamp,
+        int $timeframeTypeId = 1,
+        float $close = 1.2,
+    ): MarketPrice {
+        $open = $close - 0.05;
+
         return MarketPrice::create([
             'pair_id' => $pair->id,
             'price_date' => $timestamp,
             'timeframe_type_id' => $timeframeTypeId,
-            'open' => '1.100000',
-            'close' => '1.200000',
-            'bid_open' => '1.199000',
-            'bid_high' => '1.203000',
-            'bid_low' => '1.193000',
-            'bid_close' => '1.199000',
-            'ask_open' => '1.201000',
-            'ask_high' => '1.207000',
-            'ask_low' => '1.197000',
-            'ask_close' => '1.201000',
-            'high' => '1.205000',
-            'low' => '1.195000',
+            'open' => (string) $open,
+            'close' => (string) $close,
+            'bid_open' => (string) ($open - 0.1),
+            'bid_high' => (string) ($close + 0.05),
+            'bid_low' => (string) ($open - 0.1),
+            'bid_close' => (string) ($close - 0.1),
+            'ask_open' => (string) ($open + 0.1),
+            'ask_high' => (string) ($close + 0.1),
+            'ask_low' => (string) ($open + 0.1),
+            'ask_close' => (string) ($close + 0.1),
+            'high' => (string) ($close + 0.1),
+            'low' => (string) ($open - 0.1),
         ]);
     }
 

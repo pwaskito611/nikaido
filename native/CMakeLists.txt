@@ -23,7 +23,10 @@ configure_file(
 add_library(
     nikaido_native
     SHARED
+    api/src/api.cpp
+    api/src/dispatcher.cpp
     platform/ffi/src/nikaido_native.cpp
+    modules/backtest/Action/BacktestAction.cpp
     modules/backtest/Process/CapitalAccounting.cpp
     modules/backtest/Process/CandleCapacity.cpp
     modules/backtest/Process/CashFlowAmount.cpp
@@ -46,6 +49,7 @@ add_library(
     modules/backtest/Process/TradeCostTotals.cpp
     modules/events-runner/Process/EventsRunner.cpp
     modules/evaluation/Process/MonteCarlo.cpp
+    modules/evaluation/Action/EvaluationAction.cpp
     ../src/main.cpp
     ../src/Strategy/FixedPoint.cpp
     ../src/Strategy/Indicators.cpp
@@ -56,6 +60,7 @@ target_compile_features(nikaido_native PRIVATE cxx_std_23)
 target_include_directories(nikaido_native
     PUBLIC platform/ffi/include
     PRIVATE
+        api/include
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/third-party/cpp-linq/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/../src"
@@ -71,6 +76,22 @@ set_target_properties(nikaido_native PROPERTIES
 
 if(BUILD_TESTING)
     add_executable(
+        nikaido_api_tests
+        api/tests/api_tests.cpp
+    )
+    nikaido_configure_cpp_target(nikaido_api_tests)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(nikaido_api_tests PRIVATE -UNDEBUG)
+    endif()
+    target_include_directories(nikaido_api_tests
+        PRIVATE
+            api/include
+            platform/ffi/include
+    )
+    target_link_libraries(nikaido_api_tests PRIVATE nikaido_native)
+    add_test(NAME nikaido_api_tests COMMAND nikaido_api_tests)
+
+    add_executable(
         nikaido_native_ffi_tests
         platform/ffi/tests/native_ffi_tests.cpp
         ../src/main.cpp
@@ -82,6 +103,7 @@ if(BUILD_TESTING)
     nikaido_configure_cpp_target(nikaido_native_ffi_tests)
     target_include_directories(nikaido_native_ffi_tests
         PRIVATE
+            api/include
             platform/ffi/include
             "${CMAKE_CURRENT_SOURCE_DIR}"
             "${CMAKE_CURRENT_SOURCE_DIR}/../src"

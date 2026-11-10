@@ -3,15 +3,11 @@
 ## What is currently wired into the backtest
 
 The Workbench does not currently offer a strategy selector, plugin registry,
-discovery mechanism, or strategy-parameter form. A backtest receives the
-`App\Platform\Strategy\Strategy` service injected into
-[`SpecificPairBacktestProcess`](../../laravel/app/Feature/Backtest/Process/SpecificPairBacktestProcess.php).
-It evaluates the built-in strategy through
-[`src/main.cpp`](../../src/main.cpp) using the versioned native ABI.
-Strategy computation exists only in C++; PHP
-provides the event/context boundary types and the Laravel FFI adapter, with no
-PHP strategy implementation or fallback. The current strategy parameters are
-code constants, not per-run settings:
+discovery mechanism, or strategy-parameter form. The single-pair backtest
+passes a complete input snapshot to the native runtime once; C++ evaluates the
+built-in strategy and runs the full simulation. Laravel does not run a
+per-event strategy callback or PHP simulation fallback. The current strategy
+parameters are code constants, not per-run settings:
 
 - Fast EMA: 20 closes
 - Slow EMA: 50 closes
@@ -26,24 +22,25 @@ the completed candles before its current candle as history.
 
 ## Execution flow and decision contract
 
-The process supplies the Laravel adapter an ordered iterable of
+The native runtime processes an ordered stream of
 [`StrategyMarketEvent`](../../laravel/app/Platform/Strategy/Contracts/Models/StrategyMarketEvent.php)
 objects and a
 [`StrategyExecutionContext`](../../laravel/app/Platform/Strategy/Contracts/Models/StrategyExecutionContext.php).
-The adapter passes each event and the latest capital through the strategy ABI
-adapter to `src/main.cpp`. C++ evaluates the event, updates an explicit state buffer, and
-returns one decision, which the adapter yields to the process.
+Within the one-shot C++ call, it evaluates each event and updates strategy,
+order, and capital state without returning to PHP. The per-event strategy
+boundary types describe the decision contract; the Workbench does not make an
+FFI call for each event.
 Each event has `previousCandles` (`Vec<MarketPrice>`) and a `currentBar`
 ([`IntrabarPricePoint`](../../laravel/app/Platform/Strategy/Contracts/Models/IntrabarPricePoint.php)) with
 timestamp, phase, current price, optional bid/ask, simulated segment volume,
 cumulative volume, and volume type. A bullish path is `Open → Low → MidLow →
 Midpoint → MidHigh → High → Close`; a bearish candle reverses the extremes:
 `Open → High → MidHigh → Midpoint → MidLow → Low → Close`.
-The C++ strategy entry receives only the current event, the prepared context, and
-its explicit prior state. It cannot access later events and returns the
-one [`StrategyDecision`](../../laravel/app/Platform/Strategy/Contracts/Models/StrategyDecision.php) and
-updated state through the adapter's generator contract. Strategy calculations
-happen in native code.
+The C++ strategy entry receives only the current event, its run context, and
+its explicit prior state. It cannot access later events and produces one
+[`StrategyDecision`](../../laravel/app/Platform/Strategy/Contracts/Models/StrategyDecision.php)
+and updated state within the native runtime. Strategy calculations happen in
+native code.
 
 The moving-average-cross strategy is implemented in C++ for the normal
 backtest path. When changing it, update the native strategy, its C ABI tests,
@@ -59,12 +56,9 @@ is not the engine's order/position state;
 `StrategyExecutionContext` remains the source for run context such as current
 capital.
 
-The Laravel adapter is a generator, so its final state is available after the
-generator has been consumed to completion. It manages native per-event state
-handoff for the ordered event stream. A caller may pass the returned state to
-a later adapter invocation to resume a segment, but the normal backtest flow
-does not checkpoint state across separate runs. A new run initializes from the
-event's completed-candle history.
+The one-shot runtime owns strategy state for the duration of a run. It does
+not transfer strategy state back and forth across an FFI boundary or checkpoint
+state between separate runs. A new run initializes from its candle history.
 
 The native strategy represents prices, quantities, money, and rolling closes
 as fixed-point `int64_t` values at scale `1e8`, with half-away-from-zero
@@ -82,8 +76,12 @@ is null, the entry is a market entry. `None` does not request an action.
 short position by itself. The engine owns fill timing, quote selection,
 partial-fill behavior, costs, order history, and P&L.
 
-The backtest builds one `StrategyExecutionContext` for the primary pair and
-passes that same object to the strategy for the run. Its fields are:
+The PHP `StrategyExecutionContext` contract describes data available to
+PHP-side strategy adapters; it is not constructed or sent by the current
+single-pair Workbench Action. The native runtime receives the primary candle
+snapshot, contract and execution configuration, and optional cash flows. Its
+one-shot input does not include related-pair candles, fundamentals, or news.
+The context contract's fields are:
 
 | Context value | Meaning |
 |---|---|
@@ -227,27 +225,23 @@ engine does not automatically alter orders or P/L based on them. See the
 
 ## Application data and tests
 
-For an application backtest, the loader reads the configured data before the
-adapter receives ordered `StrategyMarketEvent` values, with one event per
-intrabar price point. The adapter invokes the C++ strategy step once for each
-event and passes its decision to the process. Strategy code should not query
-Eloquent models or repositories. Context data is loaded before simulation;
-however, the native strategy input currently includes only the event values,
-current capital, and P/L multiplier.
+For a single-pair application backtest, Laravel loads the required snapshot
+before the native runtime starts: warm-up and in-range candles, the pair's
+contract specification, execution settings, and optional cash flows. The
+runtime generates intrabar events, evaluates the built-in strategy, simulates
+execution, and returns completed results in one call. Strategy code does not
+query Eloquent models or repositories.
 
 | Workbench setting | Data supplied to the strategy |
 |---|---|
 | Selected primary pair, timeframe, and range | Chronological primary `StrategyMarketEvent` values; each event exposes up to 200 earlier warm-up candles in `previousCandles`. |
-| Primary pair's **Related Market Pairs** selections | Each configured pair/timeframe candle series in `$context->relatedMarketPairs`, keyed by pair ID. Use `candleAt()` for exact timestamp lookups. |
-| Fundamental's **Related market pairs** selections | Released observations for Fundamental entities linked directly to the primary pair, accessed through `$context->fundamentals()`. |
-| News items linked to the primary pair | Articles known by each candle timestamp, accessed through `$context->news()`. |
+| Primary pair's candles | Warm-up and in-range candles for the selected timeframe, passed in the initial native request. |
+| Pair contract and execution options | Contract specification, schedule, costs, slippage, and fill settings, passed in the initial native request. |
+| Optional cash flows | Bulk-loaded cash-flow events when enabled, passed in the initial native request. |
 
-Related candle series and Fundamental observations do not produce additional
-decisions. The native adapter returns one decision per intrabar event for the
-primary pair, with updated strategy state. Relationship behavior and timestamp
-limitations are described in
-[Market data](market-data.md) and
-[Backtesting fundamentals](../concepts/backtesting-fundamentals.md).
+Related-pair, fundamental, and news data are not loaded for this single-pair
+runtime. Supporting strategy decisions based on those sources would require
+extending the versioned native input contract and its Laravel marshaling.
 
 Test strategy rules in `native/platform/ffi/tests/` through the C ABI, and
 test event/state conversion in the Laravel native adapter tests. No database
@@ -257,29 +251,25 @@ produce `None` decisions with the current strategy.
 
 ## Performance and native acceleration
 
-The built-in strategy calculations now run in C++23 through the versioned FFI
-ABI. The adapter calls once per intrabar event because decisions depend on
-capital updated by the preceding PHP order-simulation step. Keep each event
-call small and explicit; when porting order simulation, move event
-orchestration into a native batch operation so the engine does not make
-unnecessary per-event FFI transitions.
+The built-in strategy and complete backtest lifecycle run in C++23 through a
+single versioned FFI API call. PHP marshals the initial snapshot and maps the
+completed result; no per-event FFI transitions occur in the backtest lifecycle.
 
 Continue checking end-to-end runtime and memory, including conversion and copy
-costs. Cover candle ordering, warm-up behavior, decisions, and state in native
-tests and verify their PHP boundary mapping in adapter tests. Plan for building
-and shipping the library, the PHP FFI extension, and the `ffi.enable`
-restrictions of the target SAPI.
+costs. Cover candle ordering, warm-up behavior, decisions, execution, and
+result mapping in native and Laravel tests. Plan for building and shipping the
+library, the PHP FFI extension, and the `ffi.enable` restrictions of the
+target SAPI.
 See [C++ and PHP FFI for research and production](../reference/php-research-ecosystem.md#c-mathematical-ecosystem-and-php-ffi-for-research-and-production)
 for the integration, safety, and deployment trade-offs.
 
 ## Modifying and testing strategy behavior
 
 There is no public strategy interface to implement and no UI setting that
-selects a different class. The current service is injected by Laravel and the
-default strategy is its concrete behavior. To change what application
-backtests execute, update the existing strategy wiring/implementation and add
-tests around the decision rules and the backtest process. Do not assume that
-adding a new class or setting an environment variable will register it.
+selects a different class. To change what application backtests execute,
+update the native strategy implementation and add tests around the decision
+rules and one-shot backtest runtime. Do not assume that adding a new class or
+setting an environment variable will register it.
 
 Test the native strategy with ordered candle fixtures. Test at least:
 

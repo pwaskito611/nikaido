@@ -27,6 +27,7 @@ state.
   ```text
   native/
   ├── CMakeLists.txt
+  ├── api/{include,src,tests}/
   ├── cmake/
   ├── platform/ffi/{include,src,tests}/
   ├── shared/numerical/
@@ -39,6 +40,9 @@ state.
 
 - `modules/<feature>/` owns that feature's data, domain rules, processes, and
   focused tests. Add a layer only when it represents a real responsibility.
+- `api/` owns the versioned C ABI request envelope and a small module
+  dispatcher. Keep module routing there and place operation orchestration in
+  the owning module's Action.
 - `platform/ffi/` owns C-compatible public declarations, FFI adapters, and
   ABI-level tests. Keep feature algorithms in their owning module rather than
   accumulating them in the adapter.

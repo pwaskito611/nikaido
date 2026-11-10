@@ -13,28 +13,25 @@ service. Bring your own historical data and instrument assumptions; see
 
 ## What it offers
 
-- **Flexible strategy inputs:** Implement strategy logic in `src/`. The
-  `main()` entry point receives ordered candles and a prepared execution
-  context, so strategies do not need to query the database. This context can
-  include configured related market-pair data at other timeframes and
-  fundamental data observations available as of each decision time, helping
-  strategies combine market and fundamental context without look-ahead from
-  unreleased observations.
-- **Native backtest kernels:** Intrabar interpolation, Monte Carlo simulation,
-  partial-fill arithmetic, transaction-cost calculation, and portfolio event
-  ordering run through the required C++ library and PHP FFI. Strategy logic and
-  the order-state machine remain in PHP; a C++ strategy runner is not built in.
+- **Native one-shot backtests:** Laravel loads and validates the input snapshot,
+  invokes the C++ runtime once, then persists and presents its completed
+  results. C++ owns strategy evaluation, intrabar simulation, orders, fills,
+  costs, capital, and result aggregation.
+- **Native evaluation:** Monte Carlo simulation and other computationally
+  intensive evaluation run in the C++ library through the versioned API.
 - **Realistic execution assumptions:** Configure transaction fees and holding
   costs, slippage, limit orders, and partial fills for backtest simulations.
 - **Research and evaluation:** Run single-pair or market-type backtests, then
   inspect results with performance metrics, chronological clusters, stress
   analysis, and Monte Carlo trade-sequence analysis.
 
-The primary pair and timeframe drive strategy decisions. Related pair and
-timeframe data are available as context for strategy logic; market-type
-backtests run each pair separately rather than generating synchronized
-multi-asset decisions. Robustness analyses explore assumptions and historical
-outcomes; they do not prove future profitability.
+The primary pair and timeframe drive the built-in strategy. The current
+single-pair runtime receives primary candles, contract and execution
+configuration, and optional cash flows; related-pair, news, and fundamental
+datasets are not part of this runtime contract. Market-type backtests run each
+pair separately rather than generating synchronized multi-asset decisions.
+Robustness analyses explore assumptions and historical outcomes; they do not
+prove future profitability.
 
 Strategies are executed through the existing web backtest workflow; this
 project does not provide a strategy-execution CLI. Laravel features and

@@ -8,10 +8,13 @@ It also prepares entry sizing by normalizing the strategy quantity to the
 contract step, calculating requested risk and P/L multiplier, and checking
 initial margin against current capital. It also accounts for each entry fill's
 weighted average price, position size, remaining entry quantity, and risk.
-The versioned `nkb_backtest_run_v1` operation composes these processes into a
-one-shot built-in-strategy runtime. It owns intrabar iteration, entry/exit
-order state, position accounting, partial fills, capital updates, costs,
-slippage, and cash-flow application for a complete candle snapshot.
+`BacktestAction` composes these processes into a one-shot built-in-strategy
+runtime. `nikaido_execute` dispatches the versioned `backtest/run` request to
+that Action. It owns intrabar iteration, entry/exit order state, position
+accounting, partial fills, capital updates, costs, slippage, and cash-flow
+application for a complete candle snapshot. The single-pair Laravel Action
+does not pass strategy callbacks or related-pair, news, or fundamental data;
+the built-in C++ strategy has no dependency on those datasets.
 
 Intrabar price construction, partial-fill arithmetic, dynamic slippage and
 random-slippage distribution sampling/price application, exit-fill P&L/cost accounting and weighted

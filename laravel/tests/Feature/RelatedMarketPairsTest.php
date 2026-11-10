@@ -4,25 +4,15 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
-use App\Feature\Backtest\Action\RunSpecificPairBacktestAction;
-use App\Feature\Backtest\Config\SpecificPairTestConfig;
-use App\Feature\Backtest\Process\SpecificPairBacktestProcess;
-use App\Feature\CashFlows\Action\LoadMarketPairCashFlowsForBacktestAction;
-use App\Feature\Fundamentals\Action\LoadFundamentalDataForBacktestAction;
 use App\Feature\MarketPairs\Model\MarketPair;
 use App\Feature\MarketPairs\Repository\MarketPairRepository;
 use App\Feature\MarketPrice\Model\MarketPrice;
 use App\Feature\MarketTypes\Model\MarketType;
 use App\Feature\Timeframes\Model\TimeframeType;
-use App\Platform\Strategy\Strategy;
 use DateTimeImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use Nikaido\Strategy\Enums\IntrabarPhase;
-use Nikaido\Strategy\Enums\StrategySignal;
-use Nikaido\Strategy\Models\StrategyDecision;
-use Nikaido\Strategy\Models\StrategyExecutionContext;
 use Tests\TestCase;
 
 class RelatedMarketPairsTest extends TestCase
@@ -197,7 +187,7 @@ class RelatedMarketPairsTest extends TestCase
         ]);
     }
 
-    public function test_backtest_context_exposes_related_prices_at_their_actual_timestamps_only(): void
+    public function test_backtest_snapshot_loads_only_the_selected_pair_timeframe(): void
     {
         $type = MarketType::create(['name' => 'Forex']);
         $timeframe = TimeframeType::create(['name' => '1h']);
@@ -224,71 +214,18 @@ class RelatedMarketPairsTest extends TestCase
         $this->price($related, $dailyTimeframe, '2020-01-05 10:00:00', '1.23');
         $this->price($related, $otherTimeframe, '2020-01-02 10:00:00', '1.24');
 
-        $strategy = new class extends Strategy
-        {
-            public ?StrategyExecutionContext $context = null;
-
-            public int $calls = 0;
-
-            public int $primaryCandleCount = 0;
-
-            public function execute(iterable $candles, StrategyExecutionContext $context, ?array $state = null): iterable
-            {
-                $this->calls++;
-                $this->context = $context;
-                $decisions = [];
-                foreach ($candles as $index => $event) {
-                    if ($event->current->phase === IntrabarPhase::Open) {
-                        $this->primaryCandleCount++;
-                    }
-                    $decisions[$index] = new StrategyDecision(StrategySignal::None, null, null);
-                }
-
-                return $decisions;
-            }
-        };
-        $config = new SpecificPairTestConfig(
-            base: $primary->base,
-            quote: $primary->quote,
-            from: new DateTimeImmutable('2020-01-02 00:00:00'),
-            to: new DateTimeImmutable('2020-01-03 23:59:59'),
-            activeFrom: false,
-            activeUntil: false,
-            timeframeTypeId: $timeframe->id,
-            marketPairId: $primary->id,
+        $snapshot = app(MarketPairRepository::class)->findWithPricesBetween(
+            $primary->base,
+            $primary->quote,
+            new DateTimeImmutable('2020-01-02 00:00:00'),
+            new DateTimeImmutable('2020-01-03 23:59:59'),
+            $timeframe->id,
+            (int) $primary->id,
         );
 
-        $result = (new RunSpecificPairBacktestAction(
-            app(MarketPairRepository::class),
-            new SpecificPairBacktestProcess($strategy),
-            app(LoadFundamentalDataForBacktestAction::class),
-            app(LoadMarketPairCashFlowsForBacktestAction::class),
-        ))->execute($config);
-
-        $this->assertCount(0, $result->orders);
-        $this->assertSame(1, $strategy->calls);
-        $this->assertSame(2, $strategy->primaryCandleCount);
-        $this->assertSame($primary->id, $strategy->context?->primaryMarketPairId);
-        $this->assertSame($timeframe->id, $strategy->context?->primaryTimeframeTypeId);
-        $this->assertSame('EUR/GBP', $strategy->context?->primaryMarketPairSymbol);
-        $this->assertArrayHasKey($primary->id, $strategy->context?->relatedMarketPairs);
-        $this->assertArrayHasKey($related->id, $strategy->context?->relatedMarketPairs);
-        $this->assertArrayHasKey($emptyRelated->id, $strategy->context?->relatedMarketPairs);
-
-        $primaryDailySeries = $strategy->context->relatedMarketPairs[$primary->id];
-        $this->assertSame($dailyTimeframe->id, $primaryDailySeries->timeframeTypeId);
-        $this->assertSame('1.200000', $primaryDailySeries->candleAt('2020-01-02 10:00:00')->close);
-        $relatedSeries = $strategy->context->relatedMarketPairs[$related->id];
-        $this->assertSame('GBP', $relatedSeries->base);
-        $this->assertSame('USD', $relatedSeries->quote);
-        $this->assertSame($dailyTimeframe->id, $relatedSeries->timeframeTypeId);
-        $this->assertSame('2020-01-01 10:00:00', $relatedSeries->candleAt('2020-01-01 10:00:00')->price_date->format('Y-m-d H:i:s'));
-        $this->assertSame('2020-01-02 09:30:00', $relatedSeries->candleAt('2020-01-02 09:30:00')->price_date->format('Y-m-d H:i:s'));
-        $this->assertSame('2020-01-02 10:30:00', $relatedSeries->candleAt('2020-01-02 10:30:00')->price_date->format('Y-m-d H:i:s'));
-        $this->assertNull($relatedSeries->candleAt('2020-01-04 10:00:00'));
-        $this->assertNull($relatedSeries->candleAt('2020-01-05 10:00:00'));
-        $this->assertSame($timeframe->id, $strategy->context->relatedMarketPairs[$emptyRelated->id]->timeframeTypeId);
-        $this->assertCount(0, $strategy->context->relatedMarketPairs[$emptyRelated->id]->candlesByTimestamp);
+        $this->assertCount(2, $snapshot->candles);
+        $this->assertSame('1.110000', $snapshot->candles->at(1)->close);
+        $this->assertSame($primary->id, $snapshot->marketPairId);
     }
 
     private function pair(MarketType $type, string $base, string $quote): MarketPair

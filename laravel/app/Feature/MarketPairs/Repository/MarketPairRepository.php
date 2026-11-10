@@ -9,7 +9,6 @@ use App\Feature\MarketPairs\Data\CfdContractSpecification;
 use App\Feature\MarketPairs\Data\MarketPairDefinition;
 use App\Feature\MarketPairs\Data\MarketPairMarketData;
 use App\Feature\MarketPairs\Data\MarketPairQuantityUnit;
-use App\Feature\MarketPairs\Data\RelatedMarketPairMarketData;
 use App\Feature\MarketPairs\Model\MarketPair;
 use App\Feature\MarketPrice\Model\MarketPrice;
 use DateTimeInterface;
@@ -148,23 +147,9 @@ class MarketPairRepository
             ->where('base', strtoupper($base))
             ->where('quote', strtoupper($quote))
             ->when($marketPairId !== null, fn ($query) => $query->whereKey($marketPairId))
-            ->with('relatedPairs')
             ->orderBy('id')
             ->firstOrFail();
 
-        $relatedMarketPairs = [];
-        foreach ($pair->relatedPairs as $relatedPair) {
-            $relatedTimeframeTypeId = $relatedPair->pivot->timeframe_type_id === null
-                ? $timeframeTypeId
-                : (int) $relatedPair->pivot->timeframe_type_id;
-            $relatedMarketPairs[] = new RelatedMarketPairMarketData(
-                marketPairId: (int) $relatedPair->id,
-                base: $relatedPair->base,
-                quote: $relatedPair->quote,
-                timeframeTypeId: $relatedTimeframeTypeId,
-                candles: $this->candlesBetween($relatedPair, $from, $to, $relatedTimeframeTypeId),
-            );
-        }
         $hasCandlesInRange = false;
         $candles = $this->candlesBetween(
             $pair,
@@ -186,9 +171,6 @@ class MarketPairRepository
             quantityUnit: $quantityUnit,
             contractSize: $contractSize,
             marketPairId: (int) $pair->id,
-            base: $pair->base,
-            quote: $pair->quote,
-            relatedMarketPairs: $relatedMarketPairs,
             contractSpecification: CfdContractSpecification::fromPersistedPair($pair->getAttributes()),
             hasCandlesInRange: $hasCandlesInRange,
         );

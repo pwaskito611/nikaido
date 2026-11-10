@@ -20,11 +20,15 @@ are replayed in timestamp order; see
 The main flow is implemented by
 [`RunSpecificPairBacktestAction`](../../laravel/app/Feature/Backtest/Action/RunSpecificPairBacktestAction.php),
 [`SpecificPairBacktestProcess`](../../laravel/app/Feature/Backtest/Process/SpecificPairBacktestProcess.php),
-[`NativeKernel`](../../laravel/app/Platform/Native/NativeKernel.php), and the
-native strategy step in [`src/main.cpp`](../../src/main.cpp). The built-in
-single-pair strategy uses `nkb_backtest_run_v1`; the adapter transfers all
-candles and configured cash flows in bulk, then maps the returned rows without
-re-running execution logic in PHP.
+[`NativeKernel`](../../laravel/app/Platform/Native/NativeKernel.php),
+[`BacktestAction`](../../native/modules/backtest/Action/BacktestAction.cpp),
+and [`BacktestRuntime`](../../native/modules/backtest/Process/BacktestRuntime.cpp).
+The PHP Action validates and loads the selected pair's candles, contract
+specification, and optional cash flows. `SpecificPairBacktestProcess` marshals
+that snapshot and calls `nikaido_execute` once. The native dispatcher selects
+the backtest Action, which runs the complete C++ lifecycle. PHP maps only the
+completed decision, order, fill, cash-flow, and summary records into
+application contracts; it does not run a PHP strategy or simulation fallback.
 The Workbench currently uses the fixed example strategy; it has no strategy
 selector or per-run strategy-parameter editor. See the
 [strategy guide](../user-guide/strategies.md) for its decision contract.

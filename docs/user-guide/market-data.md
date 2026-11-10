@@ -77,32 +77,39 @@ EUR/GBP can receive GBP/USD candles, but a backtest of GBP/USD does not receive
 EUR/GBP candles unless that reverse relation is also configured. A relation
 from A to B to C does not cause a backtest of A to load C.
 
+These relationships are configuration metadata. The current single-pair
+one-shot backtest does not load related-pair, news, or fundamental datasets;
+its native input contains the primary candles, contract and execution
+configuration, and optional cash flows. Supporting related data in strategy
+decisions requires extending the versioned native input contract.
+
 For example, configure EUR/GBP as the primary pair and select:
 
 - EUR/GBP at 1d as an additional series (the same pair can be selected when a
   related timeframe is explicitly chosen);
 - GBP/USD at 1d.
 
-A backtest of EUR/GBP at 1h then provides the primary EUR/GBP 1h candles and
-the two configured 1d series to the strategy. A selected related pair is a
-data dependency, not another backtest target: it does not produce extra
-strategy decisions, orders, or result rows. The primary pair may also be
+A consumer that loads those relationships would receive the primary EUR/GBP
+1h candles and the two configured 1d series. The current one-shot backtest does
+not pass these additional series to its built-in strategy. A selected related
+pair is a data dependency, not another backtest target: it does not produce
+extra strategy decisions, orders, or result rows. The primary pair may also be
 selected as its own related series to expose another timeframe of that same
 pair; this self-relation requires an explicit timeframe. Each related pair
 entry has one selected timeframe.
 
-The loader uses the same requested date range for each series, orders each
-series by its own candle timestamps, and includes up to 200 earlier candles
-for warm-up. It does not convert or resample between timeframes. The actual
-timeframe IDs are available in the strategy context; the display names are
-configured separately in the Timeframes feature.
+When loaded by a consumer, each series uses the requested date range, is
+ordered by its own candle timestamps, and includes up to 200 earlier candles
+for warm-up. It is not converted or resampled between timeframes. The actual
+timeframe IDs are available in the generic strategy context; the display names
+are configured separately in the Timeframes feature.
 
-Related candles retain their actual timestamps. A strategy can request an
-exact observation for a primary candle's timestamp; if no related candle
-exists at that timestamp, the lookup returns `null`. Different sessions,
-holidays, or timeframe boundaries are not forward-filled, nearest-matched,
-or otherwise synchronized. Check data coverage for every configured
-pair/timeframe combination.
+Related candles retain their actual timestamps. In the generic strategy
+context, a strategy can request an exact observation for a primary candle's
+timestamp; if no related candle exists at that timestamp, the lookup returns
+`null`. Different sessions, holidays, or timeframe boundaries are not
+forward-filled, nearest-matched, or otherwise synchronized. Check data
+coverage for every configured pair/timeframe combination.
 
 Related market pairs and related Fundamentals are separate relationships.
 The pair-to-pair relation supplies additional candle series. To link dated

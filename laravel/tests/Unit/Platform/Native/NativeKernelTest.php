@@ -23,7 +23,6 @@ use Exact\Collection\Vec;
 use Exact\Type\Option\Option;
 use Nikaido\Strategy\Enums\StrategySignal;
 use Nikaido\Strategy\Models\CashFlowDataCollection;
-use Nikaido\Strategy\Models\FundamentalDataCollection;
 use Nikaido\Strategy\Models\StrategyExecutionContext;
 use Tests\TestCase;
 
@@ -188,10 +187,9 @@ class NativeKernelTest extends TestCase
             contractSpecification: new CfdContractSpecification(1, 1, 1, 1, 1, 1),
         );
 
-        $result = (new SpecificPairBacktestProcess(new Strategy($native), native: $native))->execute(
+        $result = (new SpecificPairBacktestProcess($native))->execute(
             $config,
             $marketData,
-            new FundamentalDataCollection,
             new CashFlowDataCollection,
         );
 

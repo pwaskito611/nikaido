@@ -408,15 +408,16 @@ formulas are identical:
 ### Nikaido's native backtest kernels
 
 The repository's required C++ implementation and build steps are documented
-in [`native/README.md`](../../native/README.md). It currently covers intrabar
-interpolation, Monte Carlo equity curves, partial-fill arithmetic, batched
-transaction costs, and portfolio capital-event ordering. The Laravel order
-state machine, slippage sampling, and domain objects remain in PHP; Exact
-collections and objects are not passed through FFI.
+in [`native/README.md`](../../native/README.md). The single-pair backtest uses
+one versioned API call to run the complete C++ lifecycle, including intrabar
+simulation, strategy evaluation, orders, fills, slippage, costs, and capital
+accounting. Laravel prepares the input snapshot and maps the completed result;
+Exact collections and objects are not passed through FFI.
 
-Backtest computations always use the native kernels; there is no PHP fallback.
-Run `php artisan nikaido:setup` to build and validate the shared library and
-apply migrations. Build the shared library for each deployment image. For
+Monte Carlo evaluation also uses the native API. There is no PHP simulation
+fallback for the single-pair backtest. Run `php artisan nikaido:setup` to build
+and validate the shared library and apply migrations. Build the shared library
+for each deployment image. For
 restricted web SAPIs, configure `ffi.enable=preload` and
 `opcache.preload=/absolute/path/to/native/platform/ffi/preload.php`, then restart the SAPI.
 If FPM runs as root, set `opcache.preload_user` to its pool user. See the native

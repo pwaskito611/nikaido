@@ -5,15 +5,19 @@ The native code uses feature-first slicing, with layers inside each feature:
 ```text
 native/
 ├── CMakeLists.txt
+├── api/
+│   ├── include/nikaido/
+│   ├── src/
+│   └── tests/
 ├── cmake/
 ├── platform/
 │   └── ffi/{include,src,tests}/
 ├── shared/
 │   └── numerical/
 ├── modules/
-│   ├── backtest/{Data,Domain,Process,tests}/
+│   ├── backtest/{Action,Data,Domain,Process,tests}/
 │   ├── events-runner/{Data,Process,tests}/
-│   └── evaluation/{Data,Process,tests}/
+│   └── evaluation/{Action,Data,Process,tests}/
 └── third-party/
 ```
 
@@ -42,8 +46,13 @@ the backtest runtime invokes the built-in strategy directly while maintaining
 its order lifecycle. `modules/evaluation/` currently owns the native Monte
 Carlo calculation; broader evaluation workflows remain in Laravel.
 
-`platform/ffi/` owns the versioned C ABI, its adapter, preload integration,
-and integration tests. `cmake/` contains shared native build configuration.
+`api/` owns the thin versioned request envelope and module dispatcher.
+`modules/<feature>/Action/` provides module entry points; Actions orchestrate
+the feature's existing processes. The API currently routes single-pair
+backtest execution and Monte Carlo evaluation.
+`platform/ffi/` owns the C-compatible boundary declarations, the remaining
+compatibility operations, preload integration, and ABI-level tests.
+`cmake/` contains shared native build configuration.
 Shared numerical primitives live under `shared/`; the built-in strategy remains
 independent of Laravel in `src/`. Native code must not load data, access a
 database, or make network requests. Laravel prepares complete input snapshots
@@ -83,30 +92,28 @@ The built-in single-pair backtest path requires the native runtime and does not
 fall back to PHP execution. Run `php artisan nikaido:setup` again after changing
 native sources or building for a different deployment image.
 
-ABI version 31 adds the one-shot `nkb_backtest_run_v1` operation:
+ABI version 32 adds a versioned binary request envelope:
 
 ```c
-int32_t nkb_backtest_run_v1(
-    const NkbBacktestInputCandle* candles, uint64_t candle_count,
-    const NkbBacktestRuntimeConfig* config,
-    const NkbBacktestCashFlow* cash_flows, uint64_t cash_flow_count,
-    NkbStrategyState* strategy_state,
-    NkbBacktestRuntimeDecision* decisions, uint64_t decision_capacity,
-    NkbBacktestRuntimeOrder* orders, uint64_t order_capacity,
-    NkbBacktestRuntimeFill* fills, uint64_t fill_capacity,
-    NkbBacktestRuntimeCashFlow* cash_flow_events,
-    uint64_t cash_flow_event_capacity, NkbBacktestRuntimeResult* output
-);
+int32_t nikaido_execute(const NkbApiRequest* request,
+                        NkbApiResponse* response);
 ```
 
-The caller supplies complete candle/configuration/cash-flow buffers and
-capacity-sized output arrays. The runtime generates seven intrabar decisions
-per candle using the built-in strategy, simulates entries, positions, exits,
-partial fills, margin, slippage, trade costs, cash flows, and capital in C++,
-and returns typed decision/order/fill/cash-flow rows plus summary totals and
-counts in `NkbBacktestRuntimeResult`. It returns status codes rather than a
-JSON payload. The older `nkb_backtest_prepare_strategy` and all primitive
-kernels remain available.
+`NkbApiRequest` carries the protocol version, module and operation identifiers,
+and the exact size of a typed input record. `NkbApiResponse` points to a
+caller-owned typed output record and its capacity. All referenced buffers remain
+owned by the caller and must remain valid until the synchronous call returns.
+No callbacks or PHP communication occur during execution. Module and operation
+identifiers currently route `backtest/run` to `BacktestAction` and
+`evaluation/run` to `EvaluationAction`.
+
+The backtest action receives complete candle/configuration/cash-flow buffers
+and capacity-sized output arrays. The runtime generates seven intrabar
+decisions per candle using the built-in strategy, simulates entries, positions,
+exits, partial fills, margin, slippage, trade costs, cash flows, and capital in
+C++, and returns typed decision/order/fill/cash-flow rows plus summary totals
+and counts. The Monte Carlo action likewise receives bulk trade arrays and
+returns a caller-sized result array. Results are typed binary records, not JSON.
 
 Decision capacity is `7 * candle_count`, order capacity must cover
 `candle_count`, and fill capacity must cover `2 * candle_count` when partial
@@ -118,6 +125,10 @@ transaction tax, borrow fee, and financing fee. Runtime enum values are
 declared in `nikaido_native.h`.
 The active schedule gates new entries, while existing orders continue to be
 filled and closed outside that schedule.
+
+The single-pair backtest Action now uses only `nikaido_execute` for execution;
+the PHP adapter performs no per-event FFI calls. Other native consumers still
+use existing utility ABI functions for their separate workflows.
 
 The runtime currently supports the built-in strategy only. It does not accept
 custom strategy decisions or limit-entry intents, or serialize the Laravel

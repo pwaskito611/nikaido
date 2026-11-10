@@ -27,7 +27,7 @@ use UnexpectedValueException;
 
 final class NativeKernel
 {
-    private const ABI_VERSION = 31;
+    private const ABI_VERSION = 32;
 
     private const BACKTEST_CANDLE_BATCH_SIZE = 2048;
 
@@ -323,26 +323,33 @@ final class NativeKernel
         $runtimeCashFlows = $cashFlowCount > 0
             ? $ffi->new("NkbBacktestRuntimeCashFlow[{$cashFlowCount}]")
             : null;
-        $state = $ffi->new('NkbStrategyState');
-        $ffi->nkb_strategy_state_init(FFI::addr($state));
         $summary = $ffi->new('NkbBacktestRuntimeResult');
-        $status = $ffi->nkb_backtest_run_v1(
-            FFI::addr($input[0]),
-            $candleCount,
-            FFI::addr($nativeConfig),
-            $nativeCashFlows === null ? null : FFI::addr($nativeCashFlows[0]),
-            $cashFlowCount,
-            FFI::addr($state),
-            FFI::addr($decisions[0]),
-            $eventCapacity,
-            FFI::addr($orders[0]),
-            $candleCount,
-            FFI::addr($fills[0]),
-            $fillCapacity,
-            $runtimeCashFlows === null ? null : FFI::addr($runtimeCashFlows[0]),
-            $cashFlowCount,
-            FFI::addr($summary),
-        );
+        $runInput = $ffi->new('NkbApiBacktestRunInput');
+        $runInput->candles = FFI::addr($input[0]);
+        $runInput->candle_count = $candleCount;
+        $runInput->config = FFI::addr($nativeConfig);
+        $runInput->cash_flows = $nativeCashFlows === null ? null : FFI::addr($nativeCashFlows[0]);
+        $runInput->cash_flow_count = $cashFlowCount;
+        $runOutput = $ffi->new('NkbApiBacktestRunOutput');
+        $runOutput->decisions = FFI::addr($decisions[0]);
+        $runOutput->decision_capacity = $eventCapacity;
+        $runOutput->orders = FFI::addr($orders[0]);
+        $runOutput->order_capacity = $candleCount;
+        $runOutput->fills = FFI::addr($fills[0]);
+        $runOutput->fill_capacity = $fillCapacity;
+        $runOutput->cash_flow_events = $runtimeCashFlows === null ? null : FFI::addr($runtimeCashFlows[0]);
+        $runOutput->cash_flow_event_capacity = $cashFlowCount;
+        $runOutput->result = FFI::addr($summary);
+        $request = $ffi->new('NkbApiRequest');
+        $request->version = $ffi->NKB_API_VERSION;
+        $request->module = $ffi->NKB_API_MODULE_BACKTEST;
+        $request->operation = $ffi->NKB_API_OPERATION_RUN;
+        $request->input = $ffi->cast('const void *', FFI::addr($runInput));
+        $request->input_size = FFI::sizeof($runInput);
+        $response = $ffi->new('NkbApiResponse');
+        $response->output = $ffi->cast('void *', FFI::addr($runOutput));
+        $response->output_capacity = FFI::sizeof($runOutput);
+        $status = $ffi->nikaido_execute(FFI::addr($request), FFI::addr($response));
         $this->assertSuccess($status, 'one-shot native backtest execution');
 
         $decisionRows = [];
@@ -635,18 +642,29 @@ final class NativeKernel
         }
 
         $results = $ffi->new("NkbMonteCarloResult[{$simulationCount}]");
-        $status = $ffi->nkb_monte_carlo(
-            FFI::addr($profitLoss[0]),
-            FFI::addr($capitalAtOpen[0]),
-            $tradeCount,
-            $simulationCount,
-            $tradesPerSimulation,
-            $method,
-            $riskModel,
-            $initialCapital,
-            $randomSeed,
-            FFI::addr($results[0]),
-        );
+        $monteCarloInput = $ffi->new('NkbApiMonteCarloInput');
+        $monteCarloInput->profit_loss = FFI::addr($profitLoss[0]);
+        $monteCarloInput->capital_at_open = FFI::addr($capitalAtOpen[0]);
+        $monteCarloInput->trade_count = $tradeCount;
+        $monteCarloInput->simulation_count = $simulationCount;
+        $monteCarloInput->trades_per_simulation = $tradesPerSimulation;
+        $monteCarloInput->method = $method;
+        $monteCarloInput->risk_model = $riskModel;
+        $monteCarloInput->initial_capital = $initialCapital;
+        $monteCarloInput->random_seed = $randomSeed;
+        $monteCarloOutput = $ffi->new('NkbApiMonteCarloOutput');
+        $monteCarloOutput->results = FFI::addr($results[0]);
+        $monteCarloOutput->result_capacity = $simulationCount;
+        $request = $ffi->new('NkbApiRequest');
+        $request->version = $ffi->NKB_API_VERSION;
+        $request->module = $ffi->NKB_API_MODULE_EVALUATION;
+        $request->operation = $ffi->NKB_API_OPERATION_RUN;
+        $request->input = $ffi->cast('const void *', FFI::addr($monteCarloInput));
+        $request->input_size = FFI::sizeof($monteCarloInput);
+        $response = $ffi->new('NkbApiResponse');
+        $response->output = $ffi->cast('void *', FFI::addr($monteCarloOutput));
+        $response->output_capacity = FFI::sizeof($monteCarloOutput);
+        $status = $ffi->nikaido_execute(FFI::addr($request), FFI::addr($response));
         $this->assertSuccess($status, 'Monte Carlo simulation');
 
         $equities = [];
@@ -1996,6 +2014,43 @@ final class NativeKernel
                 int32_t has_take_profit; int64_t take_profit;
                 int32_t has_quantity; int64_t quantity;
             } NkbStrategyDecision;
+            enum {
+                NKB_API_VERSION = 1,
+                NKB_API_MODULE_BACKTEST = 1,
+                NKB_API_MODULE_EVALUATION = 2,
+                NKB_API_OPERATION_RUN = 1
+            };
+            typedef struct {
+                const NkbBacktestInputCandle* candles; uint64_t candle_count;
+                const NkbBacktestRuntimeConfig* config;
+                const NkbBacktestCashFlow* cash_flows; uint64_t cash_flow_count;
+            } NkbApiBacktestRunInput;
+            typedef struct {
+                NkbBacktestRuntimeDecision* decisions; uint64_t decision_capacity;
+                NkbBacktestRuntimeOrder* orders; uint64_t order_capacity;
+                NkbBacktestRuntimeFill* fills; uint64_t fill_capacity;
+                NkbBacktestRuntimeCashFlow* cash_flow_events;
+                uint64_t cash_flow_event_capacity;
+                NkbBacktestRuntimeResult* result;
+            } NkbApiBacktestRunOutput;
+            typedef struct {
+                const double* profit_loss; const double* capital_at_open;
+                uint64_t trade_count; uint64_t simulation_count;
+                uint64_t trades_per_simulation; int32_t method;
+                int32_t risk_model; double initial_capital; uint32_t random_seed;
+            } NkbApiMonteCarloInput;
+            typedef struct {
+                NkbMonteCarloResult* results; uint64_t result_capacity;
+            } NkbApiMonteCarloOutput;
+            typedef struct {
+                uint32_t version; uint32_t module; uint32_t operation;
+                const void* input; uint64_t input_size;
+            } NkbApiRequest;
+            typedef struct {
+                int32_t status; void* output; uint64_t output_capacity;
+                uint64_t output_size;
+            } NkbApiResponse;
+            int32_t nikaido_execute(const NkbApiRequest*, NkbApiResponse*);
             uint32_t nkb_abi_version(void);
             int32_t nkb_build_intrabar(const NkbCandle*, uint64_t, NkbIntrabarPoint*, uint64_t);
             int32_t nkb_monte_carlo(const double*, const double*, uint64_t, uint64_t, uint64_t, int32_t, int32_t, double, uint32_t, NkbMonteCarloResult*);

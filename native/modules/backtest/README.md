@@ -8,8 +8,10 @@ It also prepares entry sizing by normalizing the strategy quantity to the
 contract step, calculating requested risk and P/L multiplier, and checking
 initial margin against current capital. It also accounts for each entry fill's
 weighted average price, position size, remaining entry quantity, and risk.
-These are incremental parts of the C++ backtest simulation that will replace
-Laravel `SpecificPairBacktestProcess`.
+The versioned `nkb_backtest_run_v1` operation composes these processes into a
+one-shot built-in-strategy runtime. It owns intrabar iteration, entry/exit
+order state, position accounting, partial fills, capital updates, costs,
+slippage, and cash-flow application for a complete candle snapshot.
 
 Intrabar price construction, partial-fill arithmetic, dynamic slippage and
 random-slippage distribution sampling/price application, exit-fill P&L/cost accounting and weighted
@@ -18,20 +20,17 @@ transaction-cost calculation, traded-volume capacity validation, and
 portfolio-event ordering also belong to this module. Capital adjustments for
 cash flows, entry costs, and exit P&L use fixed-point money, as do accumulated
 per-component trade-cost totals. FIFO exit accounting also returns the
-remaining entry-lot state so Laravel need not apply native consumption
-quantities itself. Transaction-cost evaluation applies configured components
-to the entry or exit side and identifies newly charged per-order fees; Laravel
-retains configuration mapping and charged-order state. The C ABI wrappers
-validate their boundary arguments and forward work to these processes.
+remaining entry-lot state for holding-cost computation. Transaction-cost
+evaluation applies configured components to the entry or exit side and tracks
+per-order charges as part of the native order state.
 
 Adverse and favorable excursion prices are selected and compared against the
-previous extrema in native code. Laravel retains observation timestamps,
-domain objects, and result serialization. Distance-to-stop and distance-to-
-take-profit updates are also calculated together in the native kernel; PHP
-keeps quote selection and observation persistence.
+previous extrema in native code. Distance-to-stop and distance-to-take-profit
+updates are also calculated in the native kernel. Laravel maps the returned
+observations into its result contracts.
 
-Order state, partial-fill orchestration, slippage, capital updates, cash-flow
-history, and result assembly still run in Laravel. The simulator supplies prepared
-event prices to this module through the versioned C ABI. Continue migrating
-those responsibilities here in small, parity-tested slices. Do not move data
-loading, database access, or HTTP concerns into this module.
+The output is a typed C ABI payload containing one decision row per intrabar
+event, order rows, entry/exit fill rows, cash-flow rows, and aggregate capital
+and P&L totals. Laravel remains responsible for loading/preparing snapshots
+and mapping those rows into application contracts. Do not move data loading,
+database access, or HTTP concerns into this module.

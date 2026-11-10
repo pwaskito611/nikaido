@@ -73,11 +73,25 @@ int main() {
       104.5, 100.5, 110.5, 90.5,  105.5, 70.0,  1,
   };
   std::vector<NkbIntrabarPoint> points(7);
-       assert(nkb_abi_version() == 28);
+  assert(nkb_abi_version() == 31);
   assert(nkb_build_intrabar(&candle, 1, points.data(), points.size()) ==
          NKB_STATUS_OK);
   assert(points[0].phase == NKB_PHASE_OPEN);
   assert(points[1].phase == NKB_PHASE_LOW);
+
+  NkbBacktestInputCandle batch_candle{};
+  batch_candle.candle = candle;
+  std::snprintf(batch_candle.timestamp, sizeof(batch_candle.timestamp),
+                "2026-10-10 10:00:00.000000");
+  NkbStrategyDecision prepared_decisions[7]{};
+  NkbStrategyState batch_state{};
+  nkb_strategy_state_init(&batch_state);
+  assert(nkb_backtest_prepare_strategy(&batch_state, 0, nullptr, &batch_candle,
+                                       1, 10000.0, 1.0, prepared_decisions, 7) ==
+         NKB_STATUS_OK);
+  for (std::size_t index = 0; index < 7; ++index) {
+    assert(prepared_decisions[index].signal == 0);
+  }
 
   const NkbBacktestLimitEntryInput limit_input{1, 97.0, 99.0, 1, 1};
   NkbBacktestLimitEntryResult limit_result{};
@@ -336,6 +350,91 @@ int main() {
   };
   assert(nkb_build_intrabar(&invalid, 1, points.data(), points.size()) ==
          NKB_STATUS_INVALID_VALUE);
+
+  constexpr std::uint64_t batch_candle_count = 2049;
+  constexpr std::uint64_t batch_event_count = batch_candle_count * 7;
+  constexpr std::uint64_t strategy_batch_size = 2048;
+  std::vector<NkbBacktestInputCandle> batch_inputs(batch_candle_count);
+  std::vector<NkbCandle> batch_candles(batch_candle_count);
+  for (std::uint64_t index = 0; index < batch_candle_count; ++index) {
+    const auto close = 100.0 + static_cast<double>(index) * 0.01;
+    const auto open = close - 0.005;
+    const auto high = close + 0.5;
+    const auto low = open - 0.5;
+    const NkbCandle current{
+        open, high, low, close,
+        open - 0.1, high - 0.1, low - 0.1, close - 0.1,
+        open + 0.1, high + 0.1, low + 0.1, close + 0.1,
+        70.0, 1,
+    };
+    batch_inputs[index].candle = current;
+    batch_candles[index] = current;
+    const auto minute = index;
+    const auto day = 1 + minute / (24 * 60);
+    const auto hour = (minute / 60) % 24;
+    const auto minute_of_hour = minute % 60;
+    std::snprintf(batch_inputs[index].timestamp,
+                  sizeof(batch_inputs[index].timestamp),
+                  "2026-10-%02llu %02llu:%02llu:00.000000",
+                  static_cast<unsigned long long>(day),
+                  static_cast<unsigned long long>(hour),
+                  static_cast<unsigned long long>(minute_of_hour));
+  }
+
+  std::vector<NkbIntrabarPoint> batch_points(batch_event_count);
+  assert(nkb_build_intrabar(batch_candles.data(), batch_candle_count,
+                            batch_points.data(), batch_event_count) ==
+         NKB_STATUS_OK);
+  std::vector<NkbStrategyDecision> expected_batch_decisions(batch_event_count);
+  NkbStrategyState expected_batch_state{};
+  nkb_strategy_state_init(&expected_batch_state);
+  for (std::uint64_t candle_index = 0; candle_index < batch_candle_count;
+       ++candle_index) {
+    const auto has_previous = candle_index > 0 ? 1 : 0;
+    const auto *previous =
+        has_previous != 0 ? &batch_candles[candle_index - 1] : nullptr;
+    for (std::uint64_t phase_index = 0; phase_index < 7; ++phase_index) {
+      const auto event_index = candle_index * 7 + phase_index;
+      assert(nkb_strategy_step(
+                 &expected_batch_state, batch_points[event_index].phase,
+                 batch_inputs[candle_index].timestamp,
+                 batch_points[event_index].mid, batch_points[event_index].bid,
+                 batch_points[event_index].ask, has_previous,
+                 previous == nullptr ? 0.0 : previous->low,
+                 previous == nullptr ? 0.0 : previous->high,
+                 previous == nullptr ? 0.0 : previous->bid_low,
+                 previous == nullptr ? 0.0 : previous->ask_high, nullptr, 0,
+                 10000.0, 1.0, &expected_batch_decisions[event_index]) ==
+             NKB_STATUS_OK);
+    }
+  }
+
+  std::vector<NkbStrategyDecision> prepared_batch(batch_event_count);
+  NkbStrategyState prepared_batch_state{};
+  nkb_strategy_state_init(&prepared_batch_state);
+  const auto first_batch_event_count = strategy_batch_size * 7;
+  assert(nkb_backtest_prepare_strategy(
+             &prepared_batch_state, 0, nullptr, batch_inputs.data(),
+             strategy_batch_size, 10000.0, 1.0, prepared_batch.data(),
+             first_batch_event_count) == NKB_STATUS_OK);
+  assert(nkb_backtest_prepare_strategy(
+             &prepared_batch_state, 1,
+             &batch_inputs[strategy_batch_size - 1].candle,
+             &batch_inputs[strategy_batch_size], 1, 10000.0, 1.0,
+             prepared_batch.data() + first_batch_event_count, 7) ==
+         NKB_STATUS_OK);
+  for (std::uint64_t event_index = 0; event_index < batch_event_count;
+       ++event_index) {
+    const auto &actual = prepared_batch[event_index];
+    const auto &expected = expected_batch_decisions[event_index];
+    assert(actual.signal == expected.signal);
+    assert(actual.has_stop_loss == expected.has_stop_loss);
+    assert(actual.stop_loss == expected.stop_loss);
+    assert(actual.has_take_profit == expected.has_take_profit);
+    assert(actual.take_profit == expected.take_profit);
+    assert(actual.has_quantity == expected.has_quantity);
+    assert(actual.quantity == expected.quantity);
+  }
 
   NkbStrategyState strategy_state{};
   nkb_strategy_state_init(&strategy_state);

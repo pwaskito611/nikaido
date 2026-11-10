@@ -165,7 +165,14 @@ class MarketPairRepository
                 candles: $this->candlesBetween($relatedPair, $from, $to, $relatedTimeframeTypeId),
             );
         }
-        $candles = $this->candlesBetween($pair, $from, $to, $timeframeTypeId);
+        $hasCandlesInRange = false;
+        $candles = $this->candlesBetween(
+            $pair,
+            $from,
+            $to,
+            $timeframeTypeId,
+            $hasCandlesInRange,
+        );
 
         $quantityUnitValue = $pair->quantity_unit ?? MarketPairQuantityUnit::Units->value;
         $quantityUnit = MarketPairQuantityUnit::tryFrom($quantityUnitValue);
@@ -183,6 +190,7 @@ class MarketPairRepository
             quote: $pair->quote,
             relatedMarketPairs: $relatedMarketPairs,
             contractSpecification: CfdContractSpecification::fromPersistedPair($pair->getAttributes()),
+            hasCandlesInRange: $hasCandlesInRange,
         );
     }
 
@@ -194,6 +202,7 @@ class MarketPairRepository
         DateTimeInterface $from,
         DateTimeInterface $to,
         ?int $timeframeTypeId,
+        ?bool &$hasCandlesInRange = null,
     ): Vec {
         $warmupQuery = $pair->prices()
             ->where('price_date', '<', $from)
@@ -210,9 +219,12 @@ class MarketPairRepository
             $pricesQuery->where('timeframe_type_id', $timeframeTypeId);
         }
 
+        $rangeCandles = $pricesQuery->get();
+        $hasCandlesInRange = $rangeCandles->isNotEmpty();
+
         return Vec::fromArray($warmupQuery->get()->all())
             ->reverse()
-            ->concat(Vec::fromArray($pricesQuery->get()->all()));
+            ->concat(Vec::fromArray($rangeCandles->all()));
     }
 
     /** @param array<int, int|null> $relatedMarketPairs */

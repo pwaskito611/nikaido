@@ -28,6 +28,7 @@ add_library(
     modules/backtest/Process/CandleCapacity.cpp
     modules/backtest/Process/CashFlowAmount.cpp
     modules/backtest/Process/CashFlowEligibility.cpp
+    modules/backtest/Process/BacktestRuntime.cpp
     modules/backtest/Process/DynamicSlippage.cpp
     modules/backtest/Process/EntryFillAccounting.cpp
     modules/backtest/Process/EntryNotionalDays.cpp
@@ -87,6 +88,20 @@ if(BUILD_TESTING)
     )
     target_link_libraries(nikaido_native_ffi_tests PRIVATE nikaido_native)
     add_test(NAME nikaido_native_ffi_tests COMMAND nikaido_native_ffi_tests)
+
+    add_executable(
+        nikaido_native_runtime_tests
+        platform/ffi/tests/native_runtime_tests.cpp
+    )
+    nikaido_configure_cpp_target(nikaido_native_runtime_tests)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(nikaido_native_runtime_tests PRIVATE -UNDEBUG)
+    endif()
+    target_include_directories(nikaido_native_runtime_tests
+        PRIVATE platform/ffi/include
+    )
+    target_link_libraries(nikaido_native_runtime_tests PRIVATE nikaido_native)
+    add_test(NAME nikaido_native_runtime_tests COMMAND nikaido_native_runtime_tests)
 
     add_executable(
         nikaido_backtest_tests

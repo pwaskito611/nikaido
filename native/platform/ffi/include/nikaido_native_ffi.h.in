@@ -21,6 +21,181 @@ typedef struct {
 } NkbCandle;
 
 typedef struct {
+    NkbCandle candle;
+    char timestamp[32];
+    int64_t timestamp_micros;
+} NkbBacktestInputCandle;
+
+typedef struct {
+    int64_t id;
+    int32_t event_type;
+    int32_t status;
+    int32_t has_ex_date;
+    int64_t ex_date_timestamp_micros;
+    int64_t available_timestamp_micros;
+    double amount_per_unit;
+} NkbBacktestCashFlow;
+
+typedef struct {
+    int64_t from_timestamp_micros;
+    int64_t to_timestamp_micros;
+    int32_t active_from_minute;
+    int32_t active_until_minute;
+    uint32_t excluded_weekdays_mask;
+    double initial_capital;
+    double quantity_step;
+    double minimum_quantity;
+    double quantity_multiplier;
+    double pnl_per_price_unit;
+    double initial_margin_rate;
+    int32_t partial_fill_enabled;
+    int32_t partial_fill_mode;
+    int32_t unfilled_order_policy;
+    double partial_fill_ratio;
+    double max_participation_rate;
+    int32_t slippage_enabled;
+    int32_t slippage_mode;
+    int32_t slippage_direction;
+    int32_t slippage_distribution;
+    double pip_size;
+    double fixed_slippage;
+    double minimum_slippage;
+    double maximum_slippage;
+    double slippage_mean;
+    double slippage_standard_deviation;
+    double base_slippage;
+    double volatility_factor;
+    double volume_impact_factor;
+    double spread_factor;
+    uint32_t random_seed;
+    int32_t trade_costs_enabled;
+    int32_t cash_flows_enabled;
+    double trade_cost_rates[7];
+    int32_t trade_cost_methods[7];
+    int32_t trade_cost_component_enabled[7];
+    int32_t trade_cost_applies_to[7];
+} NkbBacktestRuntimeConfig;
+
+typedef struct {
+    char timestamp[32];
+    int32_t phase;
+    int32_t is_active;
+    int32_t signal;
+    int32_t has_stop_loss;
+    double stop_loss;
+    int32_t has_take_profit;
+    double take_profit;
+    int32_t has_quantity;
+    double quantity;
+    int32_t entry_status;
+    int32_t rejection_reason;
+    double mid;
+    double source_high;
+    double source_low;
+    double bid;
+    double ask;
+    double volume;
+    int32_t volume_type;
+    uint64_t observation_order_id;
+    int32_t has_observed_price;
+    double observed_price;
+    int32_t observed_price_source;
+    int32_t update_adverse;
+    double adverse_price;
+    int32_t adverse_source;
+    int32_t update_favorable;
+    double favorable_price;
+    int32_t favorable_source;
+    int32_t update_stop_loss_distance;
+    double stop_loss_distance;
+    int32_t update_take_profit_distance;
+    double take_profit_distance;
+} NkbBacktestRuntimeDecision;
+
+typedef struct {
+    uint64_t id;
+    int32_t signal;
+    int32_t is_closed;
+    char open_timestamp[32];
+    char close_timestamp[32];
+    double entry_price;
+    double close_price;
+    double stop_loss;
+    double take_profit;
+    double strategy_quantity;
+    double quantity_multiplier;
+    double pnl_multiplier;
+    double requested_position_size;
+    double position_size;
+    double remaining_entry_quantity;
+    double remaining_position_size;
+    double closed_position_size;
+    double cancelled_entry_quantity;
+    double cancelled_exit_quantity;
+    double requested_risk_amount;
+    double risk_amount;
+    double requested_initial_margin;
+    double capital_at_open;
+    double capital_after_close;
+    double gross_realized_profit_loss;
+    double realized_profit_loss;
+    double profit_loss;
+    int32_t close_reason;
+    int32_t entry_price_source;
+    int32_t pending_exit_reason;
+    double pending_exit_quantity;
+    uint64_t first_fill_index;
+    uint64_t fill_count;
+    double trade_cost_totals[7];
+    uint64_t entry_decision_index;
+} NkbBacktestRuntimeOrder;
+
+typedef struct {
+    uint64_t order_id;
+    int32_t kind;
+    int32_t price_source;
+    int32_t phase;
+    int32_t reason;
+    char timestamp[32];
+    double quantity;
+    double requested_quantity;
+    double remaining_quantity;
+    double fill_ratio;
+    int32_t status;
+    double price;
+    double gross_profit_loss;
+    double net_profit_loss;
+    double capital_after;
+    double trade_costs[7];
+} NkbBacktestRuntimeFill;
+
+typedef struct {
+    int64_t event_id;
+    int32_t event_type;
+    int32_t status;
+    int64_t ex_date_timestamp_micros;
+    int64_t available_timestamp_micros;
+    uint64_t order_id;
+    int64_t timestamp_micros;
+    double quantity;
+    double amount_per_unit;
+    double amount;
+} NkbBacktestRuntimeCashFlow;
+
+typedef struct {
+    double initial_capital;
+    double ending_capital;
+    double gross_realized_profit_loss;
+    double realized_profit_loss;
+    double total_trade_costs;
+    double total_cash_flows;
+    uint64_t processed_event_count;
+    uint64_t order_count;
+    uint64_t fill_count;
+    uint64_t cash_flow_count;
+} NkbBacktestRuntimeResult;
+
+typedef struct {
     int32_t phase;
     double mid;
     double source_high;
@@ -307,6 +482,45 @@ typedef struct {
     int64_t quantity;
 } NkbStrategyDecision;
 
+enum {
+    NKB_RUNTIME_ENTRY_NONE = 0,
+    NKB_RUNTIME_ENTRY_FILLED = 1,
+    NKB_RUNTIME_ENTRY_PARTIAL = 2,
+    NKB_RUNTIME_ENTRY_PENDING = 3,
+    NKB_RUNTIME_ENTRY_REJECTED = 4,
+    NKB_RUNTIME_REJECTION_NONE = 0,
+    NKB_RUNTIME_REJECTION_MINIMUM_QUANTITY = 1,
+    NKB_RUNTIME_REJECTION_INSUFFICIENT_MARGIN = 2,
+    NKB_RUNTIME_FILL_ENTRY = 0,
+    NKB_RUNTIME_FILL_EXIT = 1,
+    NKB_RUNTIME_FILL_STATUS_FILLED = 1,
+    NKB_RUNTIME_FILL_STATUS_PARTIAL = 2,
+};
+
+enum {
+    NKB_PARTIAL_FILL_FIXED = 0,
+    NKB_PARTIAL_FILL_VOLUME = 1,
+    NKB_UNFILLED_ORDER_KEEP = 0,
+    NKB_UNFILLED_ORDER_CANCEL = 1,
+    NKB_SLIPPAGE_FIXED = 0,
+    NKB_SLIPPAGE_DYNAMIC = 1,
+    NKB_SLIPPAGE_RANDOM = 2,
+    NKB_SLIPPAGE_ADVERSE_ONLY = 0,
+    NKB_SLIPPAGE_RANDOM_DIRECTION = 1,
+    NKB_SLIPPAGE_UNIFORM = 0,
+    NKB_SLIPPAGE_NORMAL = 1,
+    NKB_TRADE_COST_PER_ORDER = 0,
+    NKB_TRADE_COST_TRANSACTION_VALUE_PERCENT = 1,
+    NKB_TRADE_COST_PER_QUANTITY = 2,
+    NKB_TRADE_COST_DAILY_NOTIONAL_PERCENT = 3,
+    NKB_TRADE_COST_APPLIES_BOTH = 0,
+    NKB_TRADE_COST_APPLIES_ENTRY = 1,
+    NKB_TRADE_COST_APPLIES_EXIT = 2,
+    NKB_CASH_FLOW_DIVIDEND_ADJUSTMENT = 1,
+    NKB_CASH_FLOW_CONFIRMED = 1,
+    NKB_CASH_FLOW_PAID = 2,
+};
+
 uint32_t nkb_abi_version(void);
 int32_t nkb_build_intrabar(
     const NkbCandle* candles,
@@ -416,4 +630,34 @@ int32_t nkb_strategy_step(
     double current_capital,
     double pnl_per_price_unit,
     NkbStrategyDecision* output
+);
+
+int32_t nkb_backtest_prepare_strategy(
+    NkbStrategyState* state,
+    int32_t has_previous_candle,
+    const NkbCandle* previous_candle,
+    const NkbBacktestInputCandle* candles,
+    uint64_t candle_count,
+    double current_capital,
+    double pnl_per_price_unit,
+    NkbStrategyDecision* output,
+    uint64_t output_capacity
+);
+
+int32_t nkb_backtest_run_v1(
+    const NkbBacktestInputCandle* candles,
+    uint64_t candle_count,
+    const NkbBacktestRuntimeConfig* config,
+    const NkbBacktestCashFlow* cash_flows,
+    uint64_t cash_flow_count,
+    NkbStrategyState* strategy_state,
+    NkbBacktestRuntimeDecision* decisions,
+    uint64_t decision_capacity,
+    NkbBacktestRuntimeOrder* orders,
+    uint64_t order_capacity,
+    NkbBacktestRuntimeFill* fills,
+    uint64_t fill_capacity,
+    NkbBacktestRuntimeCashFlow* cash_flow_events,
+    uint64_t cash_flow_event_capacity,
+    NkbBacktestRuntimeResult* output
 );

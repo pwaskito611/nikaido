@@ -59,8 +59,32 @@ final readonly class ActiveTradingSchedule
             ->run();
     }
 
+    /** @return array{from: int, until: int} */
+    public function nativeWindowMinutes(): array
+    {
+        return PatternMatch::on($this->state, exhaustive: ['FullDay', 'Window'])
+            ->case('FullDay', static fn (): array => ['from' => 0, 'until' => 1439])
+            ->case('Window', static function (Variant $schedule): array {
+                /** @var Tuple<string, string> $window */
+                $window = $schedule->value();
+
+                return [
+                    'from' => self::minutes($window->first()),
+                    'until' => self::minutes($window->second()),
+                ];
+            })
+            ->run();
+    }
+
     private static function isValidTime(string $time): bool
     {
         return preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $time) === 1;
+    }
+
+    private static function minutes(string $time): int
+    {
+        [$hours, $minutes] = array_map('intval', explode(':', $time));
+
+        return ($hours * 60) + $minutes;
     }
 }

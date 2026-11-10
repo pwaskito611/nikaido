@@ -14,6 +14,7 @@ use App\Feature\MarketPairs\Repository\MarketPairRepository;
 use App\Feature\News\Repository\NewsRepository;
 use Illuminate\Validation\ValidationException;
 use Nikaido\Strategy\Models\CashFlowDataCollection;
+use Nikaido\Strategy\Models\FundamentalDataCollection;
 use Nikaido\Strategy\Models\NewsDataCollection;
 
 class RunSpecificPairBacktestAction
@@ -43,38 +44,36 @@ class RunSpecificPairBacktestAction
             ]);
         }
 
-        $hasCandlesInRange = false;
-        foreach ($marketData->candles as $candle) {
-            if ($candle->price_date < $config->from || $candle->price_date > $config->to) {
-                continue;
-            }
+        if ($marketData->hasCandlesInRange === false
+            || ($marketData->hasCandlesInRange === null && $marketData->candles->isEmpty())) {
+            throw ValidationException::withMessages([
+                'from' => 'No market price candles were found for this pair, timeframe, and date range.',
+            ]);
+        }
 
-            $hasCandlesInRange = true;
-            if ($config->excludedDays->contains((int) $candle->price_date->format('N'))) {
-                continue;
-            }
-            if (! $config->activeSchedule->includes($candle->price_date)) {
-                continue;
-            }
-
-            $fundamentals = $this->loadFundamentals->execute(
+        $usesNativeRuntime = $this->backtest->usesOneShotNativeRuntime();
+        $fundamentals = $usesNativeRuntime
+            ? new FundamentalDataCollection
+            : $this->loadFundamentals->execute(
                 (int) $marketData->marketPairId,
                 $config->from,
                 $config->to,
             );
-            $cashFlows = $config->includeCashFlows
-                ? $this->loadCashFlows->execute((int) $marketData->marketPairId, $config->from, $config->to)
-                : new CashFlowDataCollection;
-            $news = $this->news?->forBacktest((int) $marketData->marketPairId, $config->from, $config->to)
-                ?? new NewsDataCollection;
+        $cashFlows = $config->includeCashFlows
+            ? $this->loadCashFlows->execute((int) $marketData->marketPairId, $config->from, $config->to)
+            : new CashFlowDataCollection;
+        $news = $usesNativeRuntime
+            ? new NewsDataCollection
+            : ($this->news?->forBacktest((int) $marketData->marketPairId, $config->from, $config->to)
+                ?? new NewsDataCollection);
 
-            return $this->backtest->execute($config, $marketData, $fundamentals, $cashFlows, $news);
+        $result = $this->backtest->execute($config, $marketData, $fundamentals, $cashFlows, $news);
+        if ($result->decisions->isEmpty()) {
+            throw ValidationException::withMessages([
+                'from' => 'No candles fall within the selected active hours and days.',
+            ]);
         }
 
-        throw ValidationException::withMessages([
-            'from' => $hasCandlesInRange
-                ? 'No candles fall within the selected active hours and days.'
-                : 'No market price candles were found for this pair, timeframe, and date range.',
-        ]);
+        return $result;
     }
 }

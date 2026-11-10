@@ -26,23 +26,20 @@ initial-margin checks, exit resolution, intrabar construction, fill arithmetic,
 transaction costs, and portfolio event ordering. The backtest module also
 calculates traded-volume capacity and rejects invalid or tick-volume liquidity
 inputs. Dynamic-slippage calculation validates source candle range, traded
-volume, and executable quote spread. Random-slippage uniform/normal transforms
-and clipping run natively from uniform draws supplied by Laravel; native code
-also applies selected slippage to the reference price.
+volume, and executable quote spread. Random-slippage sampling, configured
+direction selection, and price application run in the native execution loop.
 Native code calculates gross realized P&L, exit-fill net P&L and close-price
 accounting, cash-flow eligibility and signed amounts, and FIFO entry
 notional-days using the shared 1e-8 fixed-point scale where applicable. It also
 applies capital adjustments for cash flows, entry costs, and exit P&L using
 fixed-point money.
 Per-component trade-cost totals are accumulated in the same fixed-point
-representation. FIFO entry-lot consumption returns updated remaining lots to
-Laravel after native holding-cost computation.
-Order-state transitions, slippage mode/direction selection and seeded random
-draw generation, cash-flow history, cost totals, capital-state ownership, and
-complete capital simulation still run in Laravel.
-`modules/events-runner/` iterates prepared events and carries strategy state;
-it is not wired into production because backtest capital changes between
-strategy decisions. `modules/evaluation/` currently owns the native Monte
+representation. Order state, fill orchestration, capital, cash-flow history,
+cost totals, and the complete event loop are owned by the one-shot backtest
+runtime.
+`modules/events-runner/` remains a focused reusable strategy-event process;
+the backtest runtime invokes the built-in strategy directly while maintaining
+its order lifecycle. `modules/evaluation/` currently owns the native Monte
 Carlo calculation; broader evaluation workflows remain in Laravel.
 
 `platform/ffi/` owns the versioned C ABI, its adapter, preload integration,
@@ -82,16 +79,53 @@ built on a different deployment image. Override the compiler with
 `NIKAIDO_CXX_COMPILER` and the library location with `NIKAIDO_NATIVE_LIBRARY`.
 The generated FFI header embeds that library path.
 
-Native kernels are required for backtest computations; there is no PHP
-fallback. Run `php artisan nikaido:setup` again after changing native sources
-or building for a different deployment image.
+The built-in single-pair backtest path requires the native runtime and does not
+fall back to PHP execution. Run `php artisan nikaido:setup` again after changing
+native sources or building for a different deployment image.
 
-`src/main.cpp` handles one event and carries strategy state; it does not
-iterate an event stream or simulate orders. The native runner accepts an
-execution context for each event, but moving the loop before the order
-simulator would size later entries using stale capital. The production PHP
-simulation continues to interleave strategy calls with order and capital
-updates until that simulation is ported.
+ABI version 31 adds the one-shot `nkb_backtest_run_v1` operation:
+
+```c
+int32_t nkb_backtest_run_v1(
+    const NkbBacktestInputCandle* candles, uint64_t candle_count,
+    const NkbBacktestRuntimeConfig* config,
+    const NkbBacktestCashFlow* cash_flows, uint64_t cash_flow_count,
+    NkbStrategyState* strategy_state,
+    NkbBacktestRuntimeDecision* decisions, uint64_t decision_capacity,
+    NkbBacktestRuntimeOrder* orders, uint64_t order_capacity,
+    NkbBacktestRuntimeFill* fills, uint64_t fill_capacity,
+    NkbBacktestRuntimeCashFlow* cash_flow_events,
+    uint64_t cash_flow_event_capacity, NkbBacktestRuntimeResult* output
+);
+```
+
+The caller supplies complete candle/configuration/cash-flow buffers and
+capacity-sized output arrays. The runtime generates seven intrabar decisions
+per candle using the built-in strategy, simulates entries, positions, exits,
+partial fills, margin, slippage, trade costs, cash flows, and capital in C++,
+and returns typed decision/order/fill/cash-flow rows plus summary totals and
+counts in `NkbBacktestRuntimeResult`. It returns status codes rather than a
+JSON payload. The older `nkb_backtest_prepare_strategy` and all primitive
+kernels remain available.
+
+Decision capacity is `7 * candle_count`, order capacity must cover
+`candle_count`, and fill capacity must cover `2 * candle_count` when partial
+fills are disabled or `14 * candle_count` when they are enabled. Cash-flow
+output capacity must cover the input cash-flow count. Decision rows include an
+`is_active` flag and any excursion updates for that event. Cost-component
+arrays use this order: commission, exchange fee, clearing fee, regulatory fee,
+transaction tax, borrow fee, and financing fee. Runtime enum values are
+declared in `nikaido_native.h`.
+The active schedule gates new entries, while existing orders continue to be
+filled and closed outside that schedule.
+
+The runtime currently supports the built-in strategy only. It does not accept
+custom strategy decisions or limit-entry intents, or serialize the Laravel
+result object. Cash-flow input follows the existing eligibility rule for
+confirmed/paid dividend adjustments. Random slippage is deterministic for a
+given seed but uses a native xorshift stream, not PHP's `Randomizer` sequence.
+Schedule times/weekdays use the supplied timestamp's wall-clock fields; the
+timestamp-microsecond field is used for date bounds and cash-flow ordering.
 
 The FFI adapter first tries `FFI::cdef()` and uses the named preloaded scope if
 the active PHP SAPI restricts dynamic FFI declarations. `native/platform/ffi/preload.php`

@@ -3,14 +3,12 @@
 ## Purpose and scope
 
 The backtest engine turns the strategy wired into Nikaido into a chronological,
-intrabar event simulation. For a single pair it loads candle history, expands
-each candle into seven ordered price points, asks the C++23 strategy kernel for
-one decision per point, processes orders and fills in that same order, then
-returns event-level decision and order histories plus ending capital. The
-strategy step and several calculation kernels are native; the order lifecycle
-and result assembly still run in PHP. It is deterministic for
-fixed input and configuration; it is not a broker simulator or a live-equity
-accounting system.
+intrabar event simulation. For a single pair, Laravel loads and validates the
+input snapshot, transfers it through one versioned FFI call, and maps the
+completed native result into application contracts. C++ owns candle/event
+iteration, strategy execution, orders, fills, costs, cash flows, capital, and
+execution diagnostics. It is deterministic for fixed input and configuration
+when seeded; it is not a broker simulator or a live-equity accounting system.
 
 “Event-driven” here describes applying simulation state changes as the ordered
 candle, order, and fill events are processed. It does not describe a general
@@ -22,12 +20,11 @@ are replayed in timestamp order; see
 The main flow is implemented by
 [`RunSpecificPairBacktestAction`](../../laravel/app/Feature/Backtest/Action/RunSpecificPairBacktestAction.php),
 [`SpecificPairBacktestProcess`](../../laravel/app/Feature/Backtest/Process/SpecificPairBacktestProcess.php),
-[`Strategy`](../../laravel/app/Platform/Strategy/Strategy.php), and the native
-strategy step in
-[`src/main.cpp`](../../src/main.cpp), reached through the C ABI in the native
-engine.
-There is no PHP strategy implementation or fallback; Laravel only adapts the
-PHP event/context data to the versioned native ABI and maps decisions back.
+[`NativeKernel`](../../laravel/app/Platform/Native/NativeKernel.php), and the
+native strategy step in [`src/main.cpp`](../../src/main.cpp). The built-in
+single-pair strategy uses `nkb_backtest_run_v1`; the adapter transfers all
+candles and configured cash flows in bulk, then maps the returned rows without
+re-running execution logic in PHP.
 The Workbench currently uses the fixed example strategy; it has no strategy
 selector or per-run strategy-parameter editor. See the
 [strategy guide](../user-guide/strategies.md) for its decision contract.
@@ -62,15 +59,11 @@ returned as a successful zero-trade simulation.
 flowchart TD
     A["Validate pair, timeframe, range, capital, and options"]
     B["Load up to 200 warm-up candles + in-range candles<br/>ordered by timestamp and ID"]
-    C["Expand each candle into seven ordered price events"]
-    D["For each in-range price event in order"]
-    E["Ask C++ strategy kernel through the Laravel adapter"]
-    F["Evaluate pending orders, entries, stops, targets, and Close"]
-    G["Record fills, costs, and volume for this event"]
-    H["Append event decision and update strategy capital context"]
-    I["Return decisions, order histories, and ending capital"]
-    A --> B --> C --> D --> E --> F --> G --> H --> D
-    D --> I
+    C["Marshal full input snapshot and invoke C++ once"]
+    D["C++ iterates candles/events and owns strategy/order/capital state"]
+    E["C++ returns decisions, orders, fills, cash flows, and summary"]
+    F["Map native rows into application result contracts"]
+    A --> B --> C --> D --> E --> F
 ```
 
 Each Strategy event contains only candles completed before the current candle,
@@ -111,36 +104,13 @@ intermediate phases. Rejected entry attempts are listed separately from
 accepted order history with the rejection reason and source (pair engine or
 shared portfolio).
 
-The current native transition covers intrabar generation, the built-in
-incremental strategy, partial-fill arithmetic, dynamic/random slippage
-calculation and application, gross realized P&L per exit fill, cash-flow eligibility and
-amount calculation, FIFO entry-notional-day calculation, transaction-cost arithmetic,
-intrabar quote/fallback selection, limit-entry eligibility/reference-price
-selection, post-slippage limit protection, and portfolio event ordering.
-Weighted entry-fill average price, position size, remaining quantity, and risk
-accounting, remaining position size, fill ratio, and fill status, as well as
-exit-fill net P&L, cumulative P&L, and weighted close
-price, also run natively. Cash-flow, entry-cost, and exit-P&L adjustments to
-capital and order realized P&L, plus per-component trade-cost totals, are
-updated by the native fixed-point kernel. Native FIFO exit accounting also
-returns the remaining entry-lot quantities.
-Native transaction-cost evaluation applies configured components to the entry
-or exit side and reports newly charged per-order fees; Laravel retains the
-component configuration and charged-order state.
-Trade quantity normalization and transaction notional calculation for each
-fill also run in the native transaction-cost process.
-Adverse and favorable excursion price selection and comparison also run in
-the native kernel; Laravel retains the observation timestamps and domain data.
-Distance-to-stop and distance-to-take-profit comparisons are batched in that
-kernel after Laravel selects the executable intrabar quote.
-Single-pair order state transitions and cash-flow history, slippage
-mode/direction selection and seeded random draw generation, transaction-cost
-configuration and charged-order state, capital-state ownership,
-detailed fill/order history construction, and persisted result assembly remain
-in PHP.
-Keep coverage for the existing behavior
-contracts and compare the remaining PHP simulation with its eventual native
-port.
+The native runtime owns intrabar generation, the built-in strategy, order
+transitions, partial-fill state, slippage, transaction and holding costs,
+cash-flow eligibility, excursion updates, capital accounting, and final
+aggregation. Laravel marshals the snapshot before the call and maps the
+returned decision, order, fill, cash-flow, and summary rows to application
+contracts; it does not iterate execution events or maintain simulation state
+on this built-in path.
 
 ## Capital, fills, and result state
 
@@ -164,25 +134,25 @@ and [shared capital](shared-capital.md).
 
 ## Determinism, errors, and limitations
 
-With unchanged candle rows, strategy code, config, and ordering, the single
-pair execution path is deterministic unless random slippage is enabled without
-a configured seed. With a seed, the PHP MT19937 draws are repeatable for the
-same runtime and inputs. The order-by-timestamp/ID query provides a stable order
-even for duplicate timestamps, but duplicates remain bad input. Monte Carlo
-uses randomness separately; it does not affect the backtest.
+With unchanged candle rows, strategy code, config, and ordering, the native
+single-pair execution path is deterministic unless random slippage is enabled
+without a configured seed. A configured seed uses the native xorshift stream.
+The order-by-timestamp/ID query provides a stable order even for duplicate
+timestamps, but duplicates remain bad input. Monte Carlo uses randomness
+separately; it does not affect the backtest.
 
-The engine requires exactly seven Strategy decisions per candle. The event
-iterator is bounded by the loaded candle count, so a short or overlong decision
-stream raises an error rather than driving unbounded simulation. Entries
-without positive quantity or stop/target, equal entry and stop prices, an
-unusable execution price, and exits without a usable reference price are
-rejected. Missing candles are not interpolated. OHLC data cannot establish
+The native runtime requires exactly seven decision rows per candle and rejects
+invalid input/output capacities before simulation. Entries without positive
+quantity or stop/target, equal entry and stop prices, an unusable execution
+price, and exits without a usable reference price are rejected. Missing candles
+are not interpolated. OHLC data cannot establish
 actual tick order; the selected path is an explicit reproducible assumption,
 and gap-through execution remains approximate.
 
-The included strategy is evaluated one event at a time. Some analyses use only
-closed trades or recorded exit events; they do not add unrealized P&L or
-recreate a complete intrabar equity curve.
+The native one-shot runtime currently accepts the built-in strategy only; it
+does not accept custom strategy decisions or limit-entry intents. Some
+analyses use only closed trades or recorded exit events; they do not add
+unrealized P&L or recreate a complete intrabar equity curve.
 
 ## Verification and related documentation
 

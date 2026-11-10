@@ -4,17 +4,27 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Platform\Native;
 
+use App\Feature\Backtest\Config\SpecificPairTestConfig;
 use App\Feature\Backtest\Config\TradeCostComponentConfig;
 use App\Feature\Backtest\Data\MarketTypeBacktests\PortfolioCapitalEvent;
 use App\Feature\Backtest\Process\BuildIntrabarSimulationEventsProcess;
+use App\Feature\Backtest\Process\SpecificPairBacktestProcess;
+use App\Feature\Backtest\Rules\ActiveTradingSchedule;
 use App\Feature\Evaluation\Config\MonteCarloSimulationConfig;
 use App\Feature\Evaluation\Data\MonteCarloTrade;
 use App\Feature\Evaluation\Process\MonteCarloSimulationProcess;
+use App\Feature\MarketPairs\Data\CfdContractSpecification;
+use App\Feature\MarketPairs\Data\MarketPairMarketData;
+use App\Feature\MarketPairs\Data\MarketPairQuantityUnit;
 use App\Feature\MarketPrice\Model\MarketPrice;
 use App\Platform\Native\NativeKernel;
+use App\Platform\Strategy\Strategy;
 use Exact\Collection\Vec;
 use Exact\Type\Option\Option;
 use Nikaido\Strategy\Enums\StrategySignal;
+use Nikaido\Strategy\Models\CashFlowDataCollection;
+use Nikaido\Strategy\Models\FundamentalDataCollection;
+use Nikaido\Strategy\Models\StrategyExecutionContext;
 use Tests\TestCase;
 
 class NativeKernelTest extends TestCase
@@ -70,6 +80,130 @@ class NativeKernelTest extends TestCase
             ),
             0.000001,
         );
+    }
+
+    public function test_backtest_strategy_batch_matches_the_event_strategy(): void
+    {
+        $candles = Vec::of(
+            new MarketPrice([
+                'price_date' => '2026-10-10 10:00:00',
+                'open' => '100',
+                'high' => '102',
+                'low' => '98',
+                'close' => '101',
+                'volume' => '70',
+                'volume_type' => 'traded',
+            ]),
+            new MarketPrice([
+                'price_date' => '2026-10-10 11:00:00',
+                'open' => '101',
+                'high' => '103',
+                'low' => '99',
+                'close' => '102',
+                'volume' => '70',
+                'volume_type' => 'traded',
+            ]),
+        );
+        $context = new StrategyExecutionContext(1_000.0, 'units', 1.0);
+        $events = (new BuildIntrabarSimulationEventsProcess(new NativeKernel))->execute($candles);
+        $marketEvents = static function () use ($events): \Generator {
+            foreach ($events as $event) {
+                yield $event->strategyEvent;
+            }
+        };
+        $expected = iterator_to_array(
+            (new Strategy(new NativeKernel))->execute($marketEvents(), $context),
+            false,
+        );
+        $actual = iterator_to_array(
+            (new NativeKernel)->backtestStrategyDecisions($candles, $context->currentCapital, $context->pnlPerPriceUnit),
+            false,
+        );
+
+        $this->assertEquals($expected, $actual);
+    }
+
+    public function test_backtest_strategy_batch_processes_all_candles_across_native_batches(): void
+    {
+        $start = new \DateTimeImmutable('2026-10-10 10:00:00');
+        $candles = [];
+        for ($index = 0; $index < 2049; $index++) {
+            $candles[] = new MarketPrice([
+                'price_date' => $start->modify("+{$index} minutes"),
+                'open' => '100',
+                'high' => '102',
+                'low' => '98',
+                'close' => '101',
+                'volume' => '70',
+                'volume_type' => 'traded',
+            ]);
+        }
+
+        $candleVector = Vec::fromArray($candles);
+        $context = new StrategyExecutionContext(1_000.0, 'units', 1.0);
+        $actual = iterator_to_array(
+            (new NativeKernel)->backtestStrategyDecisions(
+                $candleVector,
+                $context->currentCapital,
+                $context->pnlPerPriceUnit,
+            ),
+            false,
+        );
+
+        $this->assertCount(2049 * 7, $actual);
+    }
+
+    public function test_single_pair_backtest_runs_through_the_one_shot_native_runtime(): void
+    {
+        $native = new NativeKernel;
+        $start = new \DateTimeImmutable('2026-12-01 00:00:00');
+        $candleRows = [];
+        for ($index = 0; $index < 250; $index++) {
+            $close = $index < 205
+                ? 100.0 - ($index * 0.05)
+                : ($index === 205 ? 110.0 : 110.0 + (($index - 205) * 2.0));
+            $candleRows[] = new MarketPrice([
+                'price_date' => $start->modify("+{$index} minutes"),
+                'open' => (string) ($close - 0.05),
+                'high' => (string) ($close + 0.1),
+                'low' => (string) ($close - 0.1),
+                'close' => (string) $close,
+                'volume' => '700',
+                'volume_type' => 'traded',
+            ]);
+        }
+        $candles = Vec::fromArray($candleRows);
+        $config = new SpecificPairTestConfig(
+            base: 'EUR',
+            quote: 'USD',
+            from: $start,
+            to: $start->modify('+249 minutes'),
+            activeFrom: ActiveTradingSchedule::fullDay(),
+            initialCapital: 10_000,
+        );
+        $marketData = new MarketPairMarketData(
+            candles: $candles,
+            quantityUnit: MarketPairQuantityUnit::Units,
+            contractSize: '1',
+            contractSpecification: new CfdContractSpecification(1, 1, 1, 1, 1, 1),
+        );
+
+        $result = (new SpecificPairBacktestProcess(new Strategy($native), native: $native))->execute(
+            $config,
+            $marketData,
+            new FundamentalDataCollection,
+            new CashFlowDataCollection,
+        );
+
+        $this->assertCount(250 * 7, $result->decisions);
+        $this->assertCount(1, $result->orders);
+        $order = $result->orders->at(0);
+        $this->assertNotEmpty($order->entryFills);
+        $this->assertNotEmpty($order->exitFills);
+        $this->assertTrue($order->adverseExtreme->isSome());
+        $this->assertTrue($order->favorableExtreme->isSome());
+        $this->assertGreaterThan(10_000.0, $result->endingCapital);
+        $this->assertSame('open', $result->decisions->at(0)->candle->intrabar_phase);
     }
 
     public function test_monte_carlo_kernel_is_repeatable_for_a_fixed_seed(): void

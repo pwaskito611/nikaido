@@ -22,5 +22,6 @@ final readonly class MarketPairMarketData
         public ?string $quote = null,
         public array $relatedMarketPairs = [],
         public ?CfdContractSpecification $contractSpecification = null,
+        public ?bool $hasCandlesInRange = null,
     ) {}
 }

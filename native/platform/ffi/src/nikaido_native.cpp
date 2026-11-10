@@ -1,5 +1,6 @@
 #include "nikaido_native.h"
 
+#include "modules/backtest/Process/BacktestRuntime.hpp"
 #include "modules/backtest/Process/CandleCapacity.hpp"
 #include "modules/backtest/Process/CapitalAccounting.hpp"
 #include "modules/backtest/Process/CashFlowAmount.hpp"
@@ -21,16 +22,110 @@
 #include "modules/backtest/Process/TradeCosts.hpp"
 #include "modules/evaluation/Process/MonteCarlo.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
 #include <optional>
+#include <vector>
 
 extern "C" {
 
-uint32_t nkb_abi_version(void) { return 28; }
+uint32_t nkb_abi_version(void) { return 31; }
+
+int32_t nkb_backtest_run_v1(
+    const NkbBacktestInputCandle *candles, uint64_t candle_count,
+    const NkbBacktestRuntimeConfig *config,
+    const NkbBacktestCashFlow *cash_flows, uint64_t cash_flow_count,
+    NkbStrategyState *strategy_state, NkbBacktestRuntimeDecision *decisions,
+    uint64_t decision_capacity, NkbBacktestRuntimeOrder *orders,
+    uint64_t order_capacity, NkbBacktestRuntimeFill *fills,
+    uint64_t fill_capacity, NkbBacktestRuntimeCashFlow *cash_flow_events,
+    uint64_t cash_flow_event_capacity, NkbBacktestRuntimeResult *output) {
+  return nikaido::backtest::run_backtest(
+      candles, candle_count, config, cash_flows, cash_flow_count,
+      strategy_state, decisions, decision_capacity, orders, order_capacity,
+      fills, fill_capacity, cash_flow_events, cash_flow_event_capacity,
+      output);
+}
 
 int32_t nkb_build_intrabar(const NkbCandle *candles, uint64_t candle_count,
                            NkbIntrabarPoint *output, uint64_t output_capacity) {
   return nikaido::backtest::build_intrabar(candles, candle_count, output,
                                            output_capacity);
+}
+
+int32_t nkb_backtest_prepare_strategy(
+    NkbStrategyState *state, int32_t has_previous_candle,
+    const NkbCandle *previous_candle, const NkbBacktestInputCandle *input,
+    uint64_t candle_count, double current_capital,
+    double pnl_per_price_unit, NkbStrategyDecision *output,
+    uint64_t output_capacity) {
+  constexpr std::uint64_t max_candles = 100'000'000;
+  if (state == nullptr ||
+      (has_previous_candle != 0 && has_previous_candle != 1) ||
+      (has_previous_candle != 0 && previous_candle == nullptr) ||
+      (has_previous_candle == 0 && previous_candle != nullptr) ||
+      (candle_count > 0 && (input == nullptr || output == nullptr)) ||
+      candle_count > max_candles ||
+      candle_count > std::numeric_limits<std::uint64_t>::max() / 7 ||
+      output_capacity < candle_count * 7) {
+    return NKB_STATUS_INVALID_ARGUMENT;
+  }
+  if (!std::isfinite(current_capital) || current_capital <= 0.0 ||
+      !std::isfinite(pnl_per_price_unit) || pnl_per_price_unit <= 0.0) {
+    return NKB_STATUS_INVALID_VALUE;
+  }
+
+  try {
+    std::vector<NkbCandle> candles;
+    candles.reserve(static_cast<std::size_t>(candle_count));
+    for (std::uint64_t index = 0; index < candle_count; ++index) {
+      if (std::memchr(input[index].timestamp, '\0',
+                      sizeof(input[index].timestamp)) == nullptr) {
+        return NKB_STATUS_INVALID_ARGUMENT;
+      }
+      candles.push_back(input[index].candle);
+    }
+
+    std::vector<NkbIntrabarPoint> points(
+        static_cast<std::size_t>(candle_count * 7));
+    const auto intrabar_status = nkb_build_intrabar(
+        candles.data(), candle_count, points.data(), points.size());
+    if (intrabar_status != NKB_STATUS_OK) {
+      return intrabar_status;
+    }
+
+    for (std::uint64_t candle_index = 0; candle_index < candle_count;
+         ++candle_index) {
+      const auto &current = input[candle_index];
+      const auto has_previous =
+          candle_index > 0 || has_previous_candle != 0 ? 1 : 0;
+      const NkbCandle *previous = candle_index > 0
+                                      ? &candles[candle_index - 1]
+                                      : previous_candle;
+
+      for (std::uint64_t phase_index = 0; phase_index < 7; ++phase_index) {
+        const auto output_index = candle_index * 7 + phase_index;
+        const auto &point = points[output_index];
+        NkbStrategyDecision decision{};
+        const auto status = nkb_strategy_step(
+            state, point.phase, current.timestamp, point.mid, point.bid,
+            point.ask, has_previous, previous == nullptr ? 0.0 : previous->low,
+            previous == nullptr ? 0.0 : previous->high,
+            previous == nullptr ? 0.0 : previous->bid_low,
+            previous == nullptr ? 0.0 : previous->ask_high, nullptr, 0,
+            current_capital, pnl_per_price_unit, &decision);
+        if (status != NKB_STATUS_OK) {
+          return status;
+        }
+        output[output_index] = decision;
+      }
+    }
+    return NKB_STATUS_OK;
+  } catch (...) {
+    return NKB_STATUS_INTERNAL_ERROR;
+  }
 }
 
 int32_t nkb_monte_carlo(const double *profit_loss,

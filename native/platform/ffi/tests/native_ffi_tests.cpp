@@ -73,11 +73,66 @@ int main() {
       104.5, 100.5, 110.5, 90.5,  105.5, 70.0,  1,
   };
   std::vector<NkbIntrabarPoint> points(7);
-  assert(nkb_abi_version() == 10);
+       assert(nkb_abi_version() == 28);
   assert(nkb_build_intrabar(&candle, 1, points.data(), points.size()) ==
          NKB_STATUS_OK);
   assert(points[0].phase == NKB_PHASE_OPEN);
   assert(points[1].phase == NKB_PHASE_LOW);
+
+  const NkbBacktestLimitEntryInput limit_input{1, 97.0, 99.0, 1, 1};
+  NkbBacktestLimitEntryResult limit_result{};
+  assert(nkb_backtest_resolve_limit_entry(&limit_input, &limit_result) ==
+         NKB_STATUS_OK);
+  assert(limit_result.has_fill == 1 && limit_result.reference_price == 97.0);
+
+       const NkbBacktestLimitExecutionInput limit_execution_input{102.0, 99.0, 1};
+       NkbBacktestLimitExecutionResult limit_execution_result{};
+       assert(nkb_backtest_limit_execution_price(&limit_execution_input,
+                                                                                                                                                           &limit_execution_result) ==
+                             NKB_STATUS_OK);
+       assert(limit_execution_result.price == 99.0);
+
+       const NkbBacktestRandomSlippageInput random_slippage_input{
+                     1.0, 3.0, 1.0, 1.0, 0.25, 0.0, 0,
+       };
+       double random_slippage_pips = 0.0;
+       assert(nkb_backtest_sample_random_slippage(&random_slippage_input,
+                                                                                                                                                          &random_slippage_pips) ==
+                             NKB_STATUS_OK);
+       assert(random_slippage_pips == 1.5);
+
+       double generic_prices[7]{};
+       double bid_prices[7]{};
+       double ask_prices[7]{};
+       generic_prices[2] = 100.0;
+       bid_prices[2] = 99.5;
+       ask_prices[2] = 100.5;
+  NkbBacktestObservedPriceResult observed_price_result{};
+       assert(nkb_backtest_observe_intrabar_price(
+                                           2, 0, generic_prices, bid_prices, ask_prices,
+                                           &observed_price_result) == NKB_STATUS_OK);
+  assert(observed_price_result.has_price == 1 &&
+         observed_price_result.price == 99.5 &&
+         observed_price_result.source == 9);
+
+  const NkbBacktestExcursionInput excursion_input{
+      1, 98.0, 112.0,
+      std::numeric_limits<double>::quiet_NaN(),
+      std::numeric_limits<double>::quiet_NaN(),
+         97.0, 113.0, 1, 99.0, 1, 111.0,
+         1, 1.096751, 1.09, 1.12, 1, 0.0067, 1, 0.03,
+  };
+  NkbBacktestExcursionResult excursion_result{};
+  assert(nkb_backtest_update_excursion_extremes(&excursion_input,
+                                                &excursion_result) ==
+         NKB_STATUS_OK);
+  assert(excursion_result.update_adverse == 1 &&
+         excursion_result.adverse_price == 98.0);
+  assert(excursion_result.update_favorable == 1 &&
+         excursion_result.favorable_price == 112.0);
+  assert(excursion_result.update_stop_loss == 0 &&
+         excursion_result.update_take_profit == 1);
+  assert(excursion_result.take_profit_distance == 0.023249);
   assert(points[3].mid == 100.0);
   assert(std::abs(points[3].cumulative_volume - 40.0) < 1e-12);
   assert(points[6].phase == NKB_PHASE_CLOSE);
@@ -161,6 +216,92 @@ int main() {
   assert(nkb_backtest_realized_profit_loss(&invalid_profit_loss_input,
                                            &realized_profit_loss) ==
          NKB_STATUS_INVALID_VALUE);
+
+       const NkbBacktestEntryFillInput entry_fill_input{
+                     101.0, 1.0, 1.0, 1.0, 1.0, 103.0, 90.0, 2.0,
+       };
+  NkbBacktestEntryFillResult entry_fill_result{};
+  assert(nkb_backtest_record_entry_fill(&entry_fill_input,
+                                        &entry_fill_result) == NKB_STATUS_OK);
+  assert(entry_fill_result.entry_price == 102.0);
+  assert(entry_fill_result.position_size == 2.0);
+  assert(entry_fill_result.risk_amount == 48.0);
+  assert(entry_fill_result.remaining_entry_quantity == 0.0);
+       assert(entry_fill_result.remaining_position_size == 2.0);
+       assert(entry_fill_result.fill_ratio == 1.0);
+       assert(entry_fill_result.is_filled == 1);
+
+  const NkbBacktestExitFillInput exit_fill_input{
+      100.0, 105.0, 2.0, 3.0, 1, 5.0, 0.0, 0, 0.0, 10.0, 20.0};
+  const double exit_costs[]{1.25, 0.75};
+  NkbBacktestExitFillResult exit_fill_result{};
+  assert(nkb_backtest_record_exit_fill(&exit_fill_input, exit_costs, 2,
+                                       &exit_fill_result) == NKB_STATUS_OK);
+  assert(exit_fill_result.gross_profit_loss == 30.0);
+  assert(exit_fill_result.net_profit_loss == 28.0);
+  assert(exit_fill_result.realized_profit_loss == 38.0);
+  assert(exit_fill_result.gross_realized_profit_loss == 50.0);
+  assert(exit_fill_result.total_costs == 2.0);
+  assert(exit_fill_result.remaining_position_size == 3.0);
+  assert(exit_fill_result.closed_position_size == 2.0);
+  assert(exit_fill_result.close_price == 105.0);
+
+  const double capital_adjustments[]{0.3, -0.1, -0.2};
+  double updated_capital = 0.0;
+  assert(nkb_backtest_apply_capital_adjustments(10'000.0, capital_adjustments,
+                                                3, &updated_capital) ==
+         NKB_STATUS_OK);
+  assert(updated_capital == 10'000.0);
+  assert(nkb_backtest_apply_capital_adjustments(10'000.0, nullptr, 1,
+                                                &updated_capital) ==
+         NKB_STATUS_INVALID_ARGUMENT);
+  const double current_trade_cost_totals[]{10.0, 0.1, 0.0};
+  const double additional_trade_costs[]{2.5, 0.2, 0.0};
+  double updated_trade_cost_totals[3]{};
+  assert(nkb_backtest_accumulate_cost_totals(
+             current_trade_cost_totals, additional_trade_costs, 3,
+             updated_trade_cost_totals) == NKB_STATUS_OK);
+  assert(updated_trade_cost_totals[0] == 12.5);
+  assert(updated_trade_cost_totals[1] == 0.3);
+  assert(updated_trade_cost_totals[2] == 0.0);
+  const double invalid_trade_costs[]{-1.0, 0.0, 0.0};
+  assert(nkb_backtest_accumulate_cost_totals(
+             current_trade_cost_totals, invalid_trade_costs, 3,
+             updated_trade_cost_totals) == NKB_STATUS_INVALID_VALUE);
+  const double invalid_exit_costs[]{-1.0};
+  assert(nkb_backtest_record_exit_fill(&exit_fill_input, invalid_exit_costs, 1,
+                                       &exit_fill_result) ==
+         NKB_STATUS_INVALID_VALUE);
+
+  const NkbBacktestCashFlowInput cash_flow_input{0.1, 3.0, 0};
+  double cash_flow_amount = 0.0;
+  assert(nkb_backtest_cash_flow_amount(&cash_flow_input, &cash_flow_amount) ==
+         NKB_STATUS_OK);
+  assert(cash_flow_amount == -0.3);
+  const NkbBacktestCashFlowEligibilityInput eligibility_input{
+      1, 1, 1, 2'000'000, 1'000'000, 2'000'000, 2, 0, 1, 0.5, 10.0, 1};
+  NkbBacktestCashFlowEligibilityResult eligibility_output{};
+  assert(nkb_backtest_evaluate_cash_flow(&eligibility_input,
+                                         &eligibility_output) == NKB_STATUS_OK);
+  assert(eligibility_output.is_eligible == 1);
+  assert(eligibility_output.amount == 5.0);
+
+  const NkbBacktestEntryLot entry_lots[]{
+      {2.0, 100.0, 0},
+      {3.0, 200.0, 86'400},
+  };
+  double notional_days = 0.0;
+  double consumed_quantities[2]{};
+  NkbBacktestEntryLot remaining_entry_lots[2]{};
+  assert(nkb_backtest_consume_entry_notional_days(
+             entry_lots, 2, 3.0, 259'200, &notional_days, consumed_quantities,
+             remaining_entry_lots) == NKB_STATUS_OK);
+  assert(notional_days == 1'000.0);
+  assert(consumed_quantities[0] == 2.0 && consumed_quantities[1] == 1.0);
+  assert(remaining_entry_lots[0].quantity == 0.0);
+  assert(remaining_entry_lots[1].quantity == 2.0);
+  assert(remaining_entry_lots[1].price == 200.0);
+  assert(remaining_entry_lots[1].timestamp == 86'400);
 
   const double rates[]{2.0, 0.1, 0.5, 0.2};
   const std::int32_t methods[]{0, 1, 2, 3};

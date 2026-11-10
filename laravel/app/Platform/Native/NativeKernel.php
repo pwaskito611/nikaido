@@ -24,7 +24,7 @@ use UnexpectedValueException;
 
 final class NativeKernel
 {
-    private const ABI_VERSION = 10;
+    private const ABI_VERSION = 28;
 
     private ?FFI $ffi = null;
 
@@ -237,6 +237,12 @@ final class NativeKernel
             $outputCount,
         );
         $this->assertSuccess($status, 'intrabar event generation');
+
+        for ($index = 0; $index < $outputCount; $index++) {
+            if ($output[$index]->phase < 0 || $output[$index]->phase > 6) {
+                throw new UnexpectedValueException('Native intrabar output contains an unsupported phase.');
+            }
+        }
 
         return $output;
     }
@@ -454,6 +460,34 @@ final class NativeKernel
         return (float) $output[0];
     }
 
+    public function backtestSampleRandomSlippagePips(
+        float $minimumSlippage,
+        float $maximumSlippage,
+        float $mean,
+        float $standardDeviation,
+        int $distribution,
+        float $uniformFirst,
+        float $uniformSecond,
+    ): float {
+        $ffi = $this->ffi();
+        $input = $ffi->new('NkbBacktestRandomSlippageInput');
+        $input->minimum_slippage = $minimumSlippage;
+        $input->maximum_slippage = $maximumSlippage;
+        $input->mean = $mean;
+        $input->standard_deviation = $standardDeviation;
+        $input->uniform_first = $uniformFirst;
+        $input->uniform_second = $uniformSecond;
+        $input->distribution = $distribution;
+        $output = $ffi->new('double[1]');
+        $status = $ffi->nkb_backtest_sample_random_slippage(
+            FFI::addr($input),
+            FFI::addr($output[0]),
+        );
+        $this->assertSuccess($status, 'random slippage sampling');
+
+        return (float) $output[0];
+    }
+
     public function backtestRealizedProfitLoss(
         float $entryPrice,
         float $exitPrice,
@@ -479,6 +513,140 @@ final class NativeKernel
         $this->assertSuccess($status, 'realized profit/loss calculation');
 
         return (float) $output[0];
+    }
+
+    public function backtestCashFlowAmount(
+        float $amountPerUnit,
+        float $quantity,
+        bool $isLong,
+    ): float {
+        $ffi = $this->ffi();
+        $input = $ffi->new('NkbBacktestCashFlowInput');
+        $input->amount_per_unit = $amountPerUnit;
+        $input->quantity = $quantity;
+        $input->is_long = $isLong ? 1 : 0;
+        $output = $ffi->new('double[1]');
+        $status = $ffi->nkb_backtest_cash_flow_amount(
+            FFI::addr($input),
+            FFI::addr($output[0]),
+        );
+        if ($status === 3) {
+            throw new UnexpectedValueException('Cash-flow amount calculation overflowed.');
+        }
+        $this->assertSuccess($status, 'cash-flow amount calculation');
+
+        return (float) $output[0];
+    }
+
+    /**
+     * @return array{eligible: bool, amount: float}
+     */
+    public function backtestEvaluateCashFlow(
+        bool $includeCashFlows,
+        bool $isDividendAdjustment,
+        ?int $exDateTimestampMicros,
+        int $availableAtTimestampMicros,
+        int $candleTimestampMicros,
+        int $status,
+        bool $alreadyProcessed,
+        ?float $quantity,
+        float $amountPerUnit,
+        bool $isLong,
+    ): array {
+        $ffi = $this->ffi();
+        $input = $ffi->new('NkbBacktestCashFlowEligibilityInput');
+        $input->include_cash_flows = $includeCashFlows ? 1 : 0;
+        $input->event_type = $isDividendAdjustment ? 1 : 0;
+        $input->has_ex_date = $exDateTimestampMicros === null ? 0 : 1;
+        $input->ex_date_timestamp_micros = $exDateTimestampMicros ?? 0;
+        $input->available_timestamp_micros = $availableAtTimestampMicros;
+        $input->candle_timestamp_micros = $candleTimestampMicros;
+        $input->status = $status;
+        $input->already_processed = $alreadyProcessed ? 1 : 0;
+        $input->has_open_position = $quantity === null ? 0 : 1;
+        $input->amount_per_unit = $amountPerUnit;
+        $input->quantity = $quantity ?? 0.0;
+        $input->is_long = $isLong ? 1 : 0;
+        $output = $ffi->new('NkbBacktestCashFlowEligibilityResult');
+        $nativeStatus = $ffi->nkb_backtest_evaluate_cash_flow(
+            FFI::addr($input),
+            FFI::addr($output),
+        );
+        if ($nativeStatus === 3) {
+            throw new UnexpectedValueException('Cash-flow amount calculation overflowed.');
+        }
+        $this->assertSuccess($nativeStatus, 'cash-flow eligibility');
+
+        return [
+            'eligible' => $output->is_eligible === 1,
+            'amount' => (float) $output->amount,
+        ];
+    }
+
+    /**
+     * @param  list<array{quantity: float, price: float, timestamp: int}>  $entryLots
+     * @return array{
+     *     notionalDays: float,
+     *     consumedQuantities: list<float>,
+     *     remainingEntryLots: list<array{quantity: float, price: float, timestamp: int}>
+     * }
+     */
+    public function backtestConsumeEntryNotionalDays(
+        array $entryLots,
+        float $exitQuantity,
+        int $exitTimestamp,
+    ): array {
+        if (! array_is_list($entryLots) || count($entryLots) > 1_000_000) {
+            throw new InvalidArgumentException('Entry fills must be a list of at most 1,000,000 lots.');
+        }
+
+        $ffi = $this->ffi();
+        $count = count($entryLots);
+        $lots = $count > 0 ? $ffi->new("NkbBacktestEntryLot[{$count}]") : null;
+        foreach ($entryLots as $index => $lot) {
+            $lots[$index]->quantity = $lot['quantity'];
+            $lots[$index]->price = $lot['price'];
+            $lots[$index]->timestamp = $lot['timestamp'];
+        }
+        $consumed = $count > 0 ? $ffi->new("double[{$count}]") : null;
+        $remainingLots = $count > 0 ? $ffi->new("NkbBacktestEntryLot[{$count}]") : null;
+        $notionalDays = $ffi->new('double[1]');
+        $status = $ffi->nkb_backtest_consume_entry_notional_days(
+            $lots === null ? null : FFI::addr($lots[0]),
+            $count,
+            $exitQuantity,
+            $exitTimestamp,
+            FFI::addr($notionalDays[0]),
+            $consumed === null ? null : FFI::addr($consumed[0]),
+            $remainingLots === null ? null : FFI::addr($remainingLots[0]),
+        );
+        if ($status === 11) {
+            throw new InvalidArgumentException('An exit fill cannot precede its entry fill.');
+        }
+        if ($status === 12) {
+            throw new InvalidArgumentException('Exit quantity exceeds the remaining entry fill quantities.');
+        }
+        if ($status === 3) {
+            throw new UnexpectedValueException('Entry notional-day calculation overflowed.');
+        }
+        $this->assertSuccess($status, 'entry notional-day calculation');
+
+        $consumedQuantities = [];
+        $remainingEntryLots = [];
+        for ($index = 0; $index < $count; $index++) {
+            $consumedQuantities[] = (float) $consumed[$index];
+            $remainingEntryLots[] = [
+                'quantity' => (float) $remainingLots[$index]->quantity,
+                'price' => (float) $remainingLots[$index]->price,
+                'timestamp' => (int) $remainingLots[$index]->timestamp,
+            ];
+        }
+
+        return [
+            'notionalDays' => (float) $notionalDays[0],
+            'consumedQuantities' => $consumedQuantities,
+            'remainingEntryLots' => $remainingEntryLots,
+        ];
     }
 
     /**
@@ -543,6 +711,84 @@ final class NativeKernel
     }
 
     /**
+     * @param  list<TradeCostComponentConfig>  $components
+     * @param  list<bool>  $alreadyCharged
+     * @return array{costs: list<float>, applies: list<bool>, newlyCharged: list<bool>}
+     */
+    public function backtestTransactionCosts(
+        array $components,
+        array $alreadyCharged,
+        string $side,
+        float $positionQuantity,
+        float $quantityMultiplier,
+        float $executionPrice,
+    ): array {
+        $count = count($components);
+        if ($count !== count($alreadyCharged) || ! in_array($side, ['entry', 'exit'], true)) {
+            throw new InvalidArgumentException('Native transaction-cost inputs are inconsistent.');
+        }
+        if ($count === 0) {
+            return ['costs' => [], 'applies' => [], 'newlyCharged' => []];
+        }
+
+        $ffi = $this->ffi();
+        $rates = $ffi->new("double[{$count}]");
+        $methods = $ffi->new("int32_t[{$count}]");
+        $enabled = $ffi->new("int32_t[{$count}]");
+        $appliesTo = $ffi->new("int32_t[{$count}]");
+        $alreadyChargedInput = $ffi->new("int32_t[{$count}]");
+        foreach ($components as $index => $component) {
+            if (! in_array($component->method, ['per_order', 'transaction_value_percent', 'per_quantity'], true)) {
+                throw new InvalidArgumentException("Unsupported transaction cost method: {$component->method}.");
+            }
+            $rates[$index] = $component->rate;
+            $methods[$index] = match ($component->method) {
+                'per_order' => 0,
+                'transaction_value_percent' => 1,
+                'per_quantity' => 2,
+                default => throw new UnexpectedValueException("Unsupported native trade-cost method: {$component->method}."),
+            };
+            $enabled[$index] = $component->enabled ? 1 : 0;
+            $appliesTo[$index] = match ($component->appliesTo) {
+                'both' => 0,
+                'entry' => 1,
+                'exit' => 2,
+                default => throw new UnexpectedValueException("Unsupported native trade-cost side: {$component->appliesTo}."),
+            };
+            $alreadyChargedInput[$index] = $alreadyCharged[$index] ? 1 : 0;
+        }
+
+        $costs = $ffi->new("double[{$count}]");
+        $applies = $ffi->new("int32_t[{$count}]");
+        $newlyCharged = $ffi->new("int32_t[{$count}]");
+        $status = $ffi->nkb_backtest_transaction_costs(
+            FFI::addr($rates[0]),
+            FFI::addr($methods[0]),
+            FFI::addr($enabled[0]),
+            FFI::addr($appliesTo[0]),
+            FFI::addr($alreadyChargedInput[0]),
+            $count,
+            $side === 'entry' ? 0 : 1,
+            $positionQuantity,
+            $quantityMultiplier,
+            $executionPrice,
+            FFI::addr($costs[0]),
+            FFI::addr($applies[0]),
+            FFI::addr($newlyCharged[0]),
+        );
+        $this->assertSuccess($status, 'transaction-cost calculation');
+
+        $result = ['costs' => [], 'applies' => [], 'newlyCharged' => []];
+        for ($index = 0; $index < $count; $index++) {
+            $result['costs'][] = (float) $costs[$index];
+            $result['applies'][] = $applies[$index] === 1;
+            $result['newlyCharged'][] = $newlyCharged[$index] === 1;
+        }
+
+        return $result;
+    }
+
+    /**
      * @return array{reason: ?string, price: ?float, priceSource: ?string}
      */
     public function resolveBacktestExit(
@@ -551,6 +797,8 @@ final class NativeKernel
         float $stopLoss,
         float $takeProfit,
         ?string $requestedReason = null,
+        bool $hasOpenPosition = true,
+        bool $strategyCloseRequested = false,
     ): array {
         $phase = match ($candle->intrabar_phase) {
             'open' => 0,
@@ -596,7 +844,12 @@ final class NativeKernel
         $input->requested_reason = $reasonCode;
         $output = $ffi->new('NkbBacktestExitResult');
 
-        $status = $ffi->nkb_backtest_resolve_exit(FFI::addr($input), FFI::addr($output));
+        $status = $ffi->nkb_backtest_resolve_order_exit(
+            FFI::addr($input),
+            $hasOpenPosition ? 1 : 0,
+            $strategyCloseRequested ? 1 : 0,
+            FFI::addr($output),
+        );
         $this->assertSuccess($status, 'native backtest exit resolution');
 
         $reason = match ((int) $output->reason) {
@@ -620,6 +873,109 @@ final class NativeKernel
             'reason' => $reason,
             'price' => $output->has_price ? (float) $output->price : null,
             'priceSource' => $source,
+        ];
+    }
+
+    public function resolveBacktestLimitEntry(
+        ?float $pointPrice,
+        float $limitPrice,
+        bool $isBuy,
+        bool $isOpen,
+    ): ?float {
+        $ffi = $this->ffi();
+        $input = $ffi->new('NkbBacktestLimitEntryInput');
+        $input->has_point_price = $pointPrice === null ? 0 : 1;
+        $input->point_price = $pointPrice ?? 0.0;
+        $input->limit_price = $limitPrice;
+        $input->is_buy = $isBuy ? 1 : 0;
+        $input->is_open = $isOpen ? 1 : 0;
+        $output = $ffi->new('NkbBacktestLimitEntryResult');
+        $status = $ffi->nkb_backtest_resolve_limit_entry(
+            FFI::addr($input),
+            FFI::addr($output),
+        );
+        $this->assertSuccess($status, 'limit-entry execution');
+        if ($output->has_fill !== 0 && $output->has_fill !== 1) {
+            throw new UnexpectedValueException('Native backtest returned an invalid limit-entry fill flag.');
+        }
+
+        return $output->has_fill === 1 ? (float) $output->reference_price : null;
+    }
+
+    public function capBacktestLimitExecutionPrice(
+        float $executionPrice,
+        float $limitPrice,
+        bool $isBuy,
+    ): float {
+        $ffi = $this->ffi();
+        $input = $ffi->new('NkbBacktestLimitExecutionInput');
+        $input->execution_price = $executionPrice;
+        $input->limit_price = $limitPrice;
+        $input->is_buy = $isBuy ? 1 : 0;
+        $output = $ffi->new('NkbBacktestLimitExecutionResult');
+        $status = $ffi->nkb_backtest_limit_execution_price(
+            FFI::addr($input),
+            FFI::addr($output),
+        );
+        $this->assertSuccess($status, 'limit execution-price protection');
+
+        return (float) $output->price;
+    }
+
+    /** @return array{price: ?float, source: string} */
+    public function observeBacktestIntrabarPrice(MarketPrice $candle, string $quoteSide): array
+    {
+        $phase = match ($candle->intrabar_phase ?? null) {
+            'open' => 0,
+            'low' => 1,
+            'mid_low' => 2,
+            'midpoint' => 3,
+            'mid_high' => 4,
+            'high' => 5,
+            'close' => 6,
+            default => 6,
+        };
+        if (! in_array($quoteSide, ['bid', 'ask'], true)) {
+            throw new InvalidArgumentException('Intrabar quote side must be bid or ask.');
+        }
+
+        $fields = ['open', 'low', 'mid_low', 'midpoint', 'mid_high', 'high', 'close'];
+        $ffi = $this->ffi();
+        $genericPrices = $ffi->new('double[7]');
+        $bidPrices = $ffi->new('double[7]');
+        $askPrices = $ffi->new('double[7]');
+        foreach ($fields as $index => $field) {
+            $genericPrices[$index] = $this->number($candle->{$field});
+            $bidPrices[$index] = $this->number($candle->{'bid_'.$field});
+            $askPrices[$index] = $this->number($candle->{'ask_'.$field});
+        }
+
+        $output = $ffi->new('NkbBacktestObservedPriceResult');
+        $status = $ffi->nkb_backtest_observe_intrabar_price(
+            $phase,
+            $quoteSide === 'ask' ? 1 : 0,
+            FFI::addr($genericPrices[0]),
+            FFI::addr($bidPrices[0]),
+            FFI::addr($askPrices[0]),
+            FFI::addr($output),
+        );
+        $this->assertSuccess($status, 'intrabar price observation');
+        if ($output->has_price !== 0 && $output->has_price !== 1) {
+            throw new UnexpectedValueException('Native backtest returned an invalid observed-price flag.');
+        }
+        $sources = [
+            ...$fields,
+            ...array_map(static fn (string $field): string => 'bid_'.$field, $fields),
+            ...array_map(static fn (string $field): string => 'ask_'.$field, $fields),
+        ];
+        $source = (int) $output->source;
+        if (! isset($sources[$source])) {
+            throw new UnexpectedValueException('Native backtest returned an unsupported observed-price source.');
+        }
+
+        return [
+            'price' => $output->has_price === 1 ? (float) $output->price : null,
+            'source' => $sources[$source],
         ];
     }
 
@@ -692,6 +1048,285 @@ final class NativeKernel
             'hasSufficientCapital' => (bool) $output->has_sufficient_capital,
             'requiredInitialMargin' => (float) $output->required_initial_margin,
         ];
+    }
+
+    /**
+     * @return array{
+     *     entryPrice: float,
+     *     positionSize: float,
+     *     riskAmount: float,
+     *     remainingEntryQuantity: float,
+     *     remainingPositionSize: float,
+     *     fillRatio: float,
+     *     status: string
+     * }
+     */
+    public function backtestRecordEntryFill(
+        float $previousEntryPrice,
+        float $previousPositionSize,
+        float $previousRemainingPositionSize,
+        float $remainingEntryQuantity,
+        float $fillQuantity,
+        float $fillPrice,
+        float $stopLoss,
+        float $pnlMultiplier,
+    ): array {
+        $ffi = $this->ffi();
+        $input = $ffi->new('NkbBacktestEntryFillInput');
+        $input->previous_entry_price = $previousEntryPrice;
+        $input->previous_position_size = $previousPositionSize;
+        $input->previous_remaining_position_size = $previousRemainingPositionSize;
+        $input->remaining_entry_quantity = $remainingEntryQuantity;
+        $input->fill_quantity = $fillQuantity;
+        $input->fill_price = $fillPrice;
+        $input->stop_loss = $stopLoss;
+        $input->pnl_multiplier = $pnlMultiplier;
+        $output = $ffi->new('NkbBacktestEntryFillResult');
+
+        $status = $ffi->nkb_backtest_record_entry_fill(
+            FFI::addr($input),
+            FFI::addr($output),
+        );
+        $this->assertSuccess($status, 'entry-fill accounting');
+
+        return [
+            'entryPrice' => (float) $output->entry_price,
+            'positionSize' => (float) $output->position_size,
+            'riskAmount' => (float) $output->risk_amount,
+            'remainingEntryQuantity' => (float) $output->remaining_entry_quantity,
+            'remainingPositionSize' => (float) $output->remaining_position_size,
+            'fillRatio' => (float) $output->fill_ratio,
+            'status' => match ((int) $output->is_filled) {
+                0 => 'partially_filled',
+                1 => 'filled',
+                default => throw new UnexpectedValueException('Native backtest returned an unsupported entry-fill status.'),
+            },
+        ];
+    }
+
+    /**
+     * @return array{
+     *     adverse: ?array{price: float, source: string},
+     *     favorable: ?array{price: float, source: string},
+     *     stopLoss: ?float,
+     *     takeProfit: ?float
+     * }
+     */
+    public function backtestUpdateExcursionExtremes(
+        bool $isLong,
+        float $bidLow,
+        float $bidHigh,
+        float $askLow,
+        float $askHigh,
+        float $low,
+        float $high,
+        ?float $previousAdverse,
+        ?float $previousFavorable,
+        ?float $observedPrice = null,
+        float $stopLoss = 0.0,
+        float $takeProfit = 0.0,
+        ?float $previousStopLossDistance = null,
+        ?float $previousTakeProfitDistance = null,
+    ): array {
+        $ffi = $this->ffi();
+        $input = $ffi->new('NkbBacktestExcursionInput');
+        $input->is_long = $isLong ? 1 : 0;
+        $input->bid_low = $bidLow;
+        $input->bid_high = $bidHigh;
+        $input->ask_low = $askLow;
+        $input->ask_high = $askHigh;
+        $input->low = $low;
+        $input->high = $high;
+        $input->has_adverse_extreme = $previousAdverse === null ? 0 : 1;
+        $input->adverse_extreme = $previousAdverse ?? 0.0;
+        $input->has_favorable_extreme = $previousFavorable === null ? 0 : 1;
+        $input->favorable_extreme = $previousFavorable ?? 0.0;
+        $input->has_observed_price = $observedPrice === null ? 0 : 1;
+        $input->observed_price = $observedPrice ?? 0.0;
+        $input->stop_loss = $stopLoss;
+        $input->take_profit = $takeProfit;
+        $input->has_stop_loss_distance = $previousStopLossDistance === null ? 0 : 1;
+        $input->stop_loss_distance = $previousStopLossDistance ?? 0.0;
+        $input->has_take_profit_distance = $previousTakeProfitDistance === null ? 0 : 1;
+        $input->take_profit_distance = $previousTakeProfitDistance ?? 0.0;
+        $output = $ffi->new('NkbBacktestExcursionResult');
+        $status = $ffi->nkb_backtest_update_excursion_extremes(
+            FFI::addr($input),
+            FFI::addr($output),
+        );
+        $this->assertSuccess($status, 'excursion-extreme update');
+
+        $source = static fn (int $value): string => match ($value) {
+            0 => 'low',
+            1 => 'high',
+            2 => 'bid_low',
+            3 => 'bid_high',
+            4 => 'ask_low',
+            5 => 'ask_high',
+            default => throw new UnexpectedValueException('Native backtest returned an unsupported excursion price source.'),
+        };
+
+        return [
+            'adverse' => $output->update_adverse === 1
+                ? ['price' => (float) $output->adverse_price, 'source' => $source($output->adverse_source)]
+                : null,
+            'favorable' => $output->update_favorable === 1
+                ? ['price' => (float) $output->favorable_price, 'source' => $source($output->favorable_source)]
+                : null,
+            'stopLoss' => $output->update_stop_loss === 1 ? (float) $output->stop_loss_distance : null,
+            'takeProfit' => $output->update_take_profit === 1 ? (float) $output->take_profit_distance : null,
+        ];
+    }
+
+    /**
+     * @param  list<float>  $tradeCosts
+     * @return array{
+     *     grossProfitLoss: float,
+     *     netProfitLoss: float,
+     *     realizedProfitLoss: float,
+     *     grossRealizedProfitLoss: float,
+     *     totalCosts: float,
+     *     remainingPositionSize: float,
+     *     closedPositionSize: float,
+     *     closePrice: float,
+     *     filledQuantity: float,
+     *     fillRatio: float,
+     *     status: string
+     * }
+     */
+    public function backtestRecordExitFill(
+        float $entryPrice,
+        float $exitPrice,
+        float $quantity,
+        float $pnlMultiplier,
+        bool $isLong,
+        float $remainingPositionSize,
+        float $closedPositionSize,
+        ?float $closePrice,
+        float $realizedProfitLoss,
+        float $grossRealizedProfitLoss,
+        array $tradeCosts,
+    ): array {
+        $ffi = $this->ffi();
+        $input = $ffi->new('NkbBacktestExitFillInput');
+        $input->entry_price = $entryPrice;
+        $input->exit_price = $exitPrice;
+        $input->quantity = $quantity;
+        $input->pnl_multiplier = $pnlMultiplier;
+        $input->is_long = $isLong ? 1 : 0;
+        $input->remaining_position_size = $remainingPositionSize;
+        $input->closed_position_size = $closedPositionSize;
+        $input->has_close_price = $closePrice === null ? 0 : 1;
+        $input->close_price = $closePrice ?? 0.0;
+        $input->realized_profit_loss = $realizedProfitLoss;
+        $input->gross_realized_profit_loss = $grossRealizedProfitLoss;
+
+        $costCount = count($tradeCosts);
+        $costInput = $costCount > 0 ? $ffi->new("double[{$costCount}]") : null;
+        foreach ($tradeCosts as $index => $cost) {
+            $costInput[$index] = $cost;
+        }
+        $output = $ffi->new('NkbBacktestExitFillResult');
+
+        $status = $ffi->nkb_backtest_record_exit_fill(
+            FFI::addr($input),
+            $costInput === null ? null : FFI::addr($costInput[0]),
+            $costCount,
+            FFI::addr($output),
+        );
+        if ($status === 3) {
+            throw new UnexpectedValueException('Exit-fill accounting overflowed.');
+        }
+        $this->assertSuccess($status, 'exit-fill accounting');
+
+        return [
+            'grossProfitLoss' => (float) $output->gross_profit_loss,
+            'netProfitLoss' => (float) $output->net_profit_loss,
+            'realizedProfitLoss' => (float) $output->realized_profit_loss,
+            'grossRealizedProfitLoss' => (float) $output->gross_realized_profit_loss,
+            'totalCosts' => (float) $output->total_costs,
+            'remainingPositionSize' => (float) $output->remaining_position_size,
+            'closedPositionSize' => (float) $output->closed_position_size,
+            'closePrice' => (float) $output->close_price,
+            'filledQuantity' => (float) $output->filled_quantity,
+            'fillRatio' => (float) $output->fill_ratio,
+            'status' => match ((int) $output->is_filled) {
+                0 => 'partially_filled',
+                1 => 'filled',
+                default => throw new UnexpectedValueException('Native backtest returned an unsupported exit-fill status.'),
+            },
+        ];
+    }
+
+    /** @param list<float> $adjustments */
+    public function backtestApplyCapitalAdjustments(
+        float $currentCapital,
+        array $adjustments,
+    ): float {
+        $count = count($adjustments);
+        $ffi = $this->ffi();
+        $input = $count > 0 ? $ffi->new("double[{$count}]") : null;
+        foreach ($adjustments as $index => $adjustment) {
+            $input[$index] = $adjustment;
+        }
+        $output = $ffi->new('double[1]');
+        $status = $ffi->nkb_backtest_apply_capital_adjustments(
+            $currentCapital,
+            $input === null ? null : FFI::addr($input[0]),
+            $count,
+            FFI::addr($output[0]),
+        );
+        if ($status === 3) {
+            throw new UnexpectedValueException('Capital accounting overflowed.');
+        }
+        $this->assertSuccess($status, 'capital accounting');
+
+        return (float) $output[0];
+    }
+
+    /**
+     * @param  list<float>  $currentTotals
+     * @param  list<float>  $costs
+     * @return list<float>
+     */
+    public function backtestAccumulateTradeCostTotals(
+        array $currentTotals,
+        array $costs,
+    ): array {
+        if (! array_is_list($currentTotals)
+            || ! array_is_list($costs)
+            || $currentTotals === []
+            || count($currentTotals) !== count($costs)) {
+            throw new RuntimeException('Native trade-cost totals require matching non-empty inputs.');
+        }
+
+        $count = count($currentTotals);
+        $ffi = $this->ffi();
+        $totalsInput = $ffi->new("double[{$count}]");
+        $costsInput = $ffi->new("double[{$count}]");
+        $output = $ffi->new("double[{$count}]");
+        foreach ($currentTotals as $index => $total) {
+            $totalsInput[$index] = $total;
+            $costsInput[$index] = $costs[$index];
+        }
+
+        $status = $ffi->nkb_backtest_accumulate_cost_totals(
+            FFI::addr($totalsInput[0]),
+            FFI::addr($costsInput[0]),
+            $count,
+            FFI::addr($output[0]),
+        );
+        if ($status === 3) {
+            throw new UnexpectedValueException('Trade-cost total accumulation overflowed.');
+        }
+        $this->assertSuccess($status, 'trade-cost total accumulation');
+
+        $updatedTotals = [];
+        for ($index = 0; $index < $count; $index++) {
+            $updatedTotals[] = (float) $output[$index];
+        }
+
+        return $updatedTotals;
     }
 
     /**
@@ -782,6 +1417,20 @@ final class NativeKernel
                 int32_t price_source;
             } NkbBacktestExitResult;
             typedef struct {
+                int32_t has_point_price; double point_price; double limit_price;
+                int32_t is_buy; int32_t is_open;
+            } NkbBacktestLimitEntryInput;
+            typedef struct {
+                int32_t has_fill; double reference_price;
+            } NkbBacktestLimitEntryResult;
+            typedef struct {
+                double execution_price; double limit_price; int32_t is_buy;
+            } NkbBacktestLimitExecutionInput;
+            typedef struct { double price; } NkbBacktestLimitExecutionResult;
+            typedef struct {
+                int32_t has_price; double price; int32_t source;
+            } NkbBacktestObservedPriceResult;
+            typedef struct {
                 double strategy_quantity; double quantity_step; double minimum_quantity;
                 double position_multiplier; double pnl_per_price_unit;
                 double requested_entry_price; double stop_loss;
@@ -808,12 +1457,75 @@ final class NativeKernel
                 double pip_size; int32_t is_buy;
             } NkbBacktestSlippageInput;
             typedef struct {
+                double minimum_slippage; double maximum_slippage;
+                double mean; double standard_deviation;
+                double uniform_first; double uniform_second;
+                int32_t distribution;
+            } NkbBacktestRandomSlippageInput;
+            typedef struct {
                 double entry_price; double exit_price; double quantity;
                 double pnl_multiplier; int32_t is_long;
             } NkbBacktestProfitLossInput;
             typedef struct {
+                double amount_per_unit; double quantity; int32_t is_long;
+            } NkbBacktestCashFlowInput;
+            typedef struct {
+                int32_t include_cash_flows; int32_t event_type; int32_t has_ex_date;
+                int64_t ex_date_timestamp_micros; int64_t available_timestamp_micros;
+                int64_t candle_timestamp_micros; int32_t status;
+                int32_t already_processed; int32_t has_open_position;
+                double amount_per_unit; double quantity; int32_t is_long;
+            } NkbBacktestCashFlowEligibilityInput;
+            typedef struct {
+                int32_t is_eligible; double amount;
+            } NkbBacktestCashFlowEligibilityResult;
+            typedef struct {
+                double quantity; double price; int64_t timestamp;
+            } NkbBacktestEntryLot;
+            typedef struct {
                 int32_t has_sufficient_capital; double required_initial_margin;
             } NkbBacktestMarginResult;
+            typedef struct {
+                double previous_entry_price; double previous_position_size;
+                double previous_remaining_position_size;
+                double remaining_entry_quantity; double fill_quantity;
+                double fill_price; double stop_loss; double pnl_multiplier;
+            } NkbBacktestEntryFillInput;
+            typedef struct {
+                int32_t is_long; double bid_low; double bid_high; double ask_low;
+                double ask_high; double low; double high;
+                int32_t has_adverse_extreme; double adverse_extreme;
+                int32_t has_favorable_extreme; double favorable_extreme;
+                int32_t has_observed_price; double observed_price;
+                double stop_loss; double take_profit;
+                int32_t has_stop_loss_distance; double stop_loss_distance;
+                int32_t has_take_profit_distance; double take_profit_distance;
+            } NkbBacktestExcursionInput;
+            typedef struct {
+                int32_t update_adverse; double adverse_price; int32_t adverse_source;
+                int32_t update_favorable; double favorable_price; int32_t favorable_source;
+                int32_t update_stop_loss; double stop_loss_distance;
+                int32_t update_take_profit; double take_profit_distance;
+            } NkbBacktestExcursionResult;
+            typedef struct {
+                double entry_price; double position_size; double risk_amount;
+                double remaining_entry_quantity;
+                double remaining_position_size; double fill_ratio; int32_t is_filled;
+            } NkbBacktestEntryFillResult;
+            typedef struct {
+                double entry_price; double exit_price; double quantity;
+                double pnl_multiplier; int32_t is_long;
+                double remaining_position_size; double closed_position_size;
+                int32_t has_close_price; double close_price;
+                double realized_profit_loss; double gross_realized_profit_loss;
+            } NkbBacktestExitFillInput;
+            typedef struct {
+                double gross_profit_loss; double net_profit_loss;
+                double realized_profit_loss; double gross_realized_profit_loss;
+                double total_costs; double remaining_position_size;
+                double closed_position_size; double close_price;
+                double filled_quantity; double fill_ratio; int32_t is_filled;
+            } NkbBacktestExitFillResult;
             typedef struct {
                 int64_t date_key;
                 uint64_t pair_rank; uint64_t order_id; uint64_t sequence;
@@ -837,12 +1549,26 @@ final class NativeKernel
             int32_t nkb_fill_quantity(double, double, double, double, int32_t, double*);
             int32_t nkb_backtest_candle_capacity(int32_t, double, int32_t, double, double*);
             int32_t nkb_trade_costs(const double*, const int32_t*, const int32_t*, const int32_t*, uint64_t, double, double, double*);
+            int32_t nkb_backtest_transaction_costs(const double*, const int32_t*, const int32_t*, const int32_t*, const int32_t*, uint64_t, int32_t, double, double, double, double*, int32_t*, int32_t*);
             int32_t nkb_backtest_resolve_exit(const NkbBacktestExitInput*, NkbBacktestExitResult*);
+                        int32_t nkb_backtest_resolve_order_exit(const NkbBacktestExitInput*, int32_t, int32_t, NkbBacktestExitResult*);
+            int32_t nkb_backtest_resolve_limit_entry(const NkbBacktestLimitEntryInput*, NkbBacktestLimitEntryResult*);
+            int32_t nkb_backtest_limit_execution_price(const NkbBacktestLimitExecutionInput*, NkbBacktestLimitExecutionResult*);
+            int32_t nkb_backtest_observe_intrabar_price(int32_t, int32_t, const double*, const double*, const double*, NkbBacktestObservedPriceResult*);
             int32_t nkb_backtest_prepare_entry(const NkbBacktestEntryInput*, NkbBacktestEntryResult*);
             int32_t nkb_backtest_check_margin(const NkbBacktestMarginInput*, NkbBacktestMarginResult*);
+            int32_t nkb_backtest_record_entry_fill(const NkbBacktestEntryFillInput*, NkbBacktestEntryFillResult*);
+            int32_t nkb_backtest_update_excursion_extremes(const NkbBacktestExcursionInput*, NkbBacktestExcursionResult*);
+            int32_t nkb_backtest_record_exit_fill(const NkbBacktestExitFillInput*, const double*, uint64_t, NkbBacktestExitFillResult*);
+            int32_t nkb_backtest_apply_capital_adjustments(double, const double*, uint64_t, double*);
+            int32_t nkb_backtest_accumulate_cost_totals(const double*, const double*, uint64_t, double*);
             int32_t nkb_backtest_dynamic_slippage(const NkbDynamicSlippageInput*, double*);
             int32_t nkb_backtest_apply_slippage(const NkbBacktestSlippageInput*, double*);
+            int32_t nkb_backtest_sample_random_slippage(const NkbBacktestRandomSlippageInput*, double*);
             int32_t nkb_backtest_realized_profit_loss(const NkbBacktestProfitLossInput*, double*);
+            int32_t nkb_backtest_cash_flow_amount(const NkbBacktestCashFlowInput*, double*);
+            int32_t nkb_backtest_evaluate_cash_flow(const NkbBacktestCashFlowEligibilityInput*, NkbBacktestCashFlowEligibilityResult*);
+            int32_t nkb_backtest_consume_entry_notional_days(const NkbBacktestEntryLot*, uint64_t, double, int64_t, double*, double*, NkbBacktestEntryLot*);
             int32_t nkb_sort_portfolio_events(const NkbPortfolioSortEvent*, uint64_t, uint64_t*, int32_t);
             void nkb_strategy_state_init(NkbStrategyState*);
             int32_t nkb_strategy_state_load(NkbStrategyState*, int32_t, double, int32_t, double, const double*, uint64_t, int32_t, int32_t, const char*, const char*);

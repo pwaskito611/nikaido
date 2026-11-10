@@ -21,16 +21,25 @@ Feature modules add `Data`, `Domain`, `Process`, and `tests` layers only when
 each layer has a concrete responsibility. The current backtest module has
 domain types, focused processes, and tests; its boundary data types remain
 defined in the shared C ABI header. `modules/backtest/` contains native
-backtest computations such as entry sizing, initial-margin checks, exit
-resolution, intrabar construction, fill arithmetic, transaction costs, and
-portfolio event ordering. The backtest module also calculates traded-volume
-capacity and rejects invalid or tick-volume liquidity inputs. Dynamic-slippage
-calculation validates source candle range, traded volume, and executable quote
-spread; native code also applies selected slippage to the reference price.
-Native code calculates gross realized P&L for an exit fill using the shared
-1e-8 fixed-point scale. Order-state
-transitions, fixed/random slippage selection, cash-flow application, net P&L
-and cost booking, and complete capital simulation still run in Laravel.
+backtest computations such as entry sizing and fill accounting,
+initial-margin checks, exit resolution, intrabar construction, fill arithmetic,
+transaction costs, and portfolio event ordering. The backtest module also
+calculates traded-volume capacity and rejects invalid or tick-volume liquidity
+inputs. Dynamic-slippage calculation validates source candle range, traded
+volume, and executable quote spread. Random-slippage uniform/normal transforms
+and clipping run natively from uniform draws supplied by Laravel; native code
+also applies selected slippage to the reference price.
+Native code calculates gross realized P&L, exit-fill net P&L and close-price
+accounting, cash-flow eligibility and signed amounts, and FIFO entry
+notional-days using the shared 1e-8 fixed-point scale where applicable. It also
+applies capital adjustments for cash flows, entry costs, and exit P&L using
+fixed-point money.
+Per-component trade-cost totals are accumulated in the same fixed-point
+representation. FIFO entry-lot consumption returns updated remaining lots to
+Laravel after native holding-cost computation.
+Order-state transitions, slippage mode/direction selection and seeded random
+draw generation, cash-flow history, cost totals, capital-state ownership, and
+complete capital simulation still run in Laravel.
 `modules/events-runner/` iterates prepared events and carries strategy state;
 it is not wired into production because backtest capital changes between
 strategy decisions. `modules/evaluation/` currently owns the native Monte

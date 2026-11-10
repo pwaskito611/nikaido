@@ -49,39 +49,4 @@ final class TradeCostCalculator
             $entryNotionalDays,
         )[0];
     }
-
-    /**
-     * @param  array<string, TradeCostComponentConfig>  $components
-     * @param  array<string, bool>  $chargePerOrder
-     * @param  array<string, bool>  $applies
-     * @return array<string, float>
-     */
-    public function transactions(
-        array $components,
-        array $chargePerOrder,
-        array $applies,
-        float $quantity,
-        float $transactionValue,
-    ): array {
-        foreach ($components as $component) {
-            if (! in_array($component->method, ['per_order', 'transaction_value_percent', 'per_quantity'], true)) {
-                throw new InvalidArgumentException("Unsupported transaction cost method: {$component->method}.");
-            }
-        }
-
-        $names = array_keys($components);
-        $costs = ($this->native ?? new NativeKernel)->tradeCosts(
-            array_values($components),
-            array_values($chargePerOrder),
-            array_values($applies),
-            $quantity,
-            $transactionValue,
-        );
-        $namedCosts = [];
-        foreach ($names as $index => $name) {
-            $namedCosts[$name] = $costs[$index];
-        }
-
-        return $namedCosts;
-    }
 }

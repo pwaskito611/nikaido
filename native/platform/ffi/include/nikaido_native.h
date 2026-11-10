@@ -67,6 +67,35 @@ typedef struct {
 } NkbBacktestExitResult;
 
 typedef struct {
+    int32_t has_point_price;
+    double point_price;
+    double limit_price;
+    int32_t is_buy;
+    int32_t is_open;
+} NkbBacktestLimitEntryInput;
+
+typedef struct {
+    int32_t has_fill;
+    double reference_price;
+} NkbBacktestLimitEntryResult;
+
+typedef struct {
+    double execution_price;
+    double limit_price;
+    int32_t is_buy;
+} NkbBacktestLimitExecutionInput;
+
+typedef struct {
+    double price;
+} NkbBacktestLimitExecutionResult;
+
+typedef struct {
+    int32_t has_price;
+    double price;
+    int32_t source;
+} NkbBacktestObservedPriceResult;
+
+typedef struct {
     double strategy_quantity;
     double quantity_step;
     double minimum_quantity;
@@ -90,6 +119,90 @@ typedef struct {
     double initial_margin_rate;
     double available_capital;
 } NkbBacktestMarginInput;
+
+typedef struct {
+    double previous_entry_price;
+    double previous_position_size;
+    double previous_remaining_position_size;
+    double remaining_entry_quantity;
+    double fill_quantity;
+    double fill_price;
+    double stop_loss;
+    double pnl_multiplier;
+} NkbBacktestEntryFillInput;
+
+typedef struct {
+    int32_t is_long;
+    double bid_low;
+    double bid_high;
+    double ask_low;
+    double ask_high;
+    double low;
+    double high;
+    int32_t has_adverse_extreme;
+    double adverse_extreme;
+    int32_t has_favorable_extreme;
+    double favorable_extreme;
+    int32_t has_observed_price;
+    double observed_price;
+    double stop_loss;
+    double take_profit;
+    int32_t has_stop_loss_distance;
+    double stop_loss_distance;
+    int32_t has_take_profit_distance;
+    double take_profit_distance;
+} NkbBacktestExcursionInput;
+
+typedef struct {
+    int32_t update_adverse;
+    double adverse_price;
+    int32_t adverse_source;
+    int32_t update_favorable;
+    double favorable_price;
+    int32_t favorable_source;
+    int32_t update_stop_loss;
+    double stop_loss_distance;
+    int32_t update_take_profit;
+    double take_profit_distance;
+} NkbBacktestExcursionResult;
+
+typedef struct {
+    double entry_price;
+    double position_size;
+    double risk_amount;
+    double remaining_entry_quantity;
+    double remaining_position_size;
+    double fill_ratio;
+    int32_t is_filled;
+} NkbBacktestEntryFillResult;
+
+typedef struct {
+    double entry_price;
+    double exit_price;
+    double quantity;
+    double pnl_multiplier;
+    int32_t is_long;
+    double remaining_position_size;
+    double closed_position_size;
+    int32_t has_close_price;
+    double close_price;
+    double realized_profit_loss;
+    double gross_realized_profit_loss;
+} NkbBacktestExitFillInput;
+
+typedef struct {
+    double gross_profit_loss;
+    double net_profit_loss;
+    double realized_profit_loss;
+    double gross_realized_profit_loss;
+    double total_costs;
+    double remaining_position_size;
+    double closed_position_size;
+    double close_price;
+    double filled_quantity;
+    double fill_ratio;
+    int32_t is_filled;
+} NkbBacktestExitFillResult;
 
 typedef struct {
   double filled_quantity;
@@ -118,12 +231,54 @@ typedef struct {
 } NkbBacktestSlippageInput;
 
 typedef struct {
+    double minimum_slippage;
+    double maximum_slippage;
+    double mean;
+    double standard_deviation;
+    double uniform_first;
+    double uniform_second;
+    int32_t distribution;
+} NkbBacktestRandomSlippageInput;
+
+typedef struct {
   double entry_price;
   double exit_price;
   double quantity;
   double pnl_multiplier;
   int32_t is_long;
 } NkbBacktestProfitLossInput;
+
+typedef struct {
+  double amount_per_unit;
+  double quantity;
+  int32_t is_long;
+} NkbBacktestCashFlowInput;
+
+typedef struct {
+  int32_t include_cash_flows;
+  int32_t event_type;
+  int32_t has_ex_date;
+  int64_t ex_date_timestamp_micros;
+  int64_t available_timestamp_micros;
+  int64_t candle_timestamp_micros;
+  int32_t status;
+  int32_t already_processed;
+  int32_t has_open_position;
+  double amount_per_unit;
+  double quantity;
+  int32_t is_long;
+} NkbBacktestCashFlowEligibilityInput;
+
+typedef struct {
+  int32_t is_eligible;
+  double amount;
+} NkbBacktestCashFlowEligibilityResult;
+
+typedef struct {
+  double quantity;
+  double price;
+  int64_t timestamp;
+} NkbBacktestEntryLot;
 
 typedef struct {
   int32_t has_sufficient_capital;
@@ -191,6 +346,8 @@ enum {
   NKB_STATUS_INVALID_SPREAD = 8,
   NKB_STATUS_INVALID_EXECUTION_PRICE = 9,
   NKB_STATUS_INVALID_PROFIT_LOSS = 10,
+  NKB_STATUS_EXIT_PRECEDES_ENTRY = 11,
+  NKB_STATUS_INSUFFICIENT_ENTRY_QUANTITY = 12,
 };
 
 NIKAIDO_NATIVE_API uint32_t nkb_abi_version(void);
@@ -243,9 +400,51 @@ NIKAIDO_NATIVE_API int32_t nkb_trade_costs(
     double* output_costs
 );
 
+NIKAIDO_NATIVE_API int32_t nkb_backtest_transaction_costs(
+    const double* rates,
+    const int32_t* methods,
+    const int32_t* enabled,
+    const int32_t* applies_to,
+    const int32_t* already_charged,
+    uint64_t component_count,
+    int32_t side,
+    double position_quantity,
+    double quantity_multiplier,
+    double execution_price,
+    double* output_costs,
+    int32_t* output_applies,
+    int32_t* output_newly_charged
+);
+
 NIKAIDO_NATIVE_API int32_t nkb_backtest_resolve_exit(
     const NkbBacktestExitInput* input,
     NkbBacktestExitResult* output
+);
+
+NIKAIDO_NATIVE_API int32_t nkb_backtest_resolve_order_exit(
+    const NkbBacktestExitInput* input,
+    int32_t has_open_position,
+    int32_t strategy_close_requested,
+    NkbBacktestExitResult* output
+);
+
+NIKAIDO_NATIVE_API int32_t nkb_backtest_resolve_limit_entry(
+    const NkbBacktestLimitEntryInput* input,
+    NkbBacktestLimitEntryResult* output
+);
+
+NIKAIDO_NATIVE_API int32_t nkb_backtest_limit_execution_price(
+    const NkbBacktestLimitExecutionInput* input,
+    NkbBacktestLimitExecutionResult* output
+);
+
+NIKAIDO_NATIVE_API int32_t nkb_backtest_observe_intrabar_price(
+    int32_t phase,
+    int32_t is_ask,
+    const double* generic_prices,
+    const double* bid_prices,
+    const double* ask_prices,
+    NkbBacktestObservedPriceResult* output
 );
 
 NIKAIDO_NATIVE_API int32_t nkb_backtest_prepare_entry(
@@ -256,14 +455,49 @@ NIKAIDO_NATIVE_API int32_t nkb_backtest_prepare_entry(
 NIKAIDO_NATIVE_API int32_t nkb_backtest_check_margin(
     const NkbBacktestMarginInput *input, NkbBacktestMarginResult *output);
 
+NIKAIDO_NATIVE_API int32_t nkb_backtest_record_entry_fill(
+    const NkbBacktestEntryFillInput *input, NkbBacktestEntryFillResult *output);
+
+NIKAIDO_NATIVE_API int32_t nkb_backtest_update_excursion_extremes(
+    const NkbBacktestExcursionInput *input,
+    NkbBacktestExcursionResult *output);
+
+NIKAIDO_NATIVE_API int32_t nkb_backtest_record_exit_fill(
+    const NkbBacktestExitFillInput *input, const double *trade_costs,
+    uint64_t trade_cost_count, NkbBacktestExitFillResult *output);
+
+NIKAIDO_NATIVE_API int32_t nkb_backtest_apply_capital_adjustments(
+    double current_capital, const double *adjustments,
+    uint64_t adjustment_count, double *output_capital);
+
+NIKAIDO_NATIVE_API int32_t nkb_backtest_accumulate_cost_totals(
+    const double *current_totals, const double *costs, uint64_t cost_count,
+    double *output_totals);
+
 NIKAIDO_NATIVE_API int32_t nkb_backtest_dynamic_slippage(
     const NkbDynamicSlippageInput *input, double *output_slippage_pips);
 
 NIKAIDO_NATIVE_API int32_t nkb_backtest_apply_slippage(
     const NkbBacktestSlippageInput *input, double *output_execution_price);
 
+NIKAIDO_NATIVE_API int32_t nkb_backtest_sample_random_slippage(
+    const NkbBacktestRandomSlippageInput *input, double *output_slippage_pips);
+
 NIKAIDO_NATIVE_API int32_t nkb_backtest_realized_profit_loss(
     const NkbBacktestProfitLossInput *input, double *output_profit_loss);
+
+NIKAIDO_NATIVE_API int32_t nkb_backtest_cash_flow_amount(
+    const NkbBacktestCashFlowInput *input, double *output_amount);
+
+NIKAIDO_NATIVE_API int32_t nkb_backtest_evaluate_cash_flow(
+    const NkbBacktestCashFlowEligibilityInput *input,
+    NkbBacktestCashFlowEligibilityResult *output);
+
+NIKAIDO_NATIVE_API int32_t nkb_backtest_consume_entry_notional_days(
+    const NkbBacktestEntryLot *entry_lots, uint64_t entry_lot_count,
+    double exit_quantity, int64_t exit_timestamp, double *output_notional_days,
+    double *output_consumed_quantities,
+    NkbBacktestEntryLot *output_remaining_entry_lots);
 
 NIKAIDO_NATIVE_API int32_t nkb_sort_portfolio_events(
     const NkbPortfolioSortEvent *events, uint64_t event_count,

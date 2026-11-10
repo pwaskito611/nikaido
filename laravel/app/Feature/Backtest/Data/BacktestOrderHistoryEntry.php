@@ -7,7 +7,6 @@ namespace App\Feature\Backtest\Data;
 use DateTimeImmutable;
 use Exact\Collection\Vec;
 use Exact\Type\Option\Option;
-use Gauss\Number\Number;
 use InvalidArgumentException;
 use JsonSerializable;
 
@@ -107,27 +106,31 @@ class BacktestOrderHistoryEntry implements JsonSerializable
         ], 0.0);
     }
 
-    public function recordEntryFill(float $quantity, float $price, string $date, string $source): void
-    {
+    /**
+     * @param  array{
+     *     entryPrice: float,
+     *     positionSize: float,
+     *     riskAmount: float,
+     *     remainingEntryQuantity: float,
+     *     remainingPositionSize: float,
+     *     fillRatio: float,
+     *     status: string
+     * }  $accounting
+     */
+    public function recordEntryFill(
+        float $quantity,
+        float $price,
+        string $date,
+        string $source,
+        array $accounting,
+    ): void {
         $requestedQuantity = $this->remainingEntryQuantity;
-        $previousQuantity = $this->positionSize;
-        $this->entryPrice = $previousQuantity === 0.0
-            ? $price
-            : (float) Number::of($this->entryPrice)
-                ->mul($previousQuantity)
-                ->add(Number::of($price)->mul($quantity))
-                ->div(Number::of($previousQuantity)->add($quantity))
-                ->value();
+        $this->entryPrice = $accounting['entryPrice'];
+        $this->positionSize = $accounting['positionSize'];
+        $this->riskAmount = $accounting['riskAmount'];
+        $this->remainingEntryQuantity = $accounting['remainingEntryQuantity'];
+        $this->remainingPositionSize = $accounting['remainingPositionSize'];
         $this->entryPriceSource = $source;
-        $this->positionSize += $quantity;
-        $this->remainingPositionSize += $quantity;
-        $this->riskAmount = (float) Number::of($this->entryPrice)
-            ->sub($this->stopLoss)
-            ->abs()
-            ->mul($this->positionSize)
-            ->mul($this->pnlMultiplier)
-            ->value();
-        $this->remainingEntryQuantity = max(0.0, $requestedQuantity - $quantity);
         $this->entryLots[] = [
             'quantity' => $quantity,
             'price' => $price,
@@ -140,44 +143,56 @@ class BacktestOrderHistoryEntry implements JsonSerializable
             source: $source,
             requestedQuantity: $requestedQuantity,
             remainingQuantity: $this->remainingEntryQuantity,
-            fillRatio: $requestedQuantity > 0 ? $quantity / $requestedQuantity : 0.0,
-            status: $this->remainingEntryQuantity <= 0.000000000001 ? 'filled' : 'partially_filled',
+            fillRatio: $accounting['fillRatio'],
+            status: $accounting['status'],
         ));
     }
 
-    /** @param array<string, float> $tradeCosts */
+    /**
+     * @param  array<string, float>  $tradeCosts
+     * @param  array{
+     *     grossProfitLoss: float,
+     *     netProfitLoss: float,
+     *     realizedProfitLoss: float,
+     *     grossRealizedProfitLoss: float,
+     *     totalCosts: float,
+     *     remainingPositionSize: float,
+     *     closedPositionSize: float,
+     *     closePrice: float,
+     *     filledQuantity: float,
+     *     fillRatio: float,
+     *     status: string
+     * }  $accounting
+     * @param  array<string, float>  $updatedTradeCostTotals
+     */
     public function recordExitFill(
-        float $quantity,
         float $price,
         string $date,
         string $source,
         string $reason,
-        array $tradeCosts = [],
-        ?float $grossProfitLoss = null,
+        array $tradeCosts,
+        array $accounting,
+        array $updatedTradeCostTotals,
     ): float {
         $requestedQuantity = $this->remainingPositionSize;
-        $quantity = min($quantity, $requestedQuantity);
-        if ($grossProfitLoss === null) {
-            $priceMove = $this->signal === 'long'
-                ? Number::of($price)->sub($this->entryPrice)
-                : Number::of($this->entryPrice)->sub($price);
-            $grossProfitLoss = (float) $priceMove->mul($quantity)->mul($this->pnlMultiplier)->value();
+        $quantity = $accounting['filledQuantity'];
+        $fillProfitLoss = $accounting['grossProfitLoss'];
+        $netProfitLoss = $accounting['netProfitLoss'];
+        if (! is_finite($fillProfitLoss)
+            || ! is_finite($netProfitLoss)
+            || ! is_finite($accounting['realizedProfitLoss'])
+            || ! is_finite($accounting['grossRealizedProfitLoss'])
+            || ! is_finite($accounting['remainingPositionSize'])
+            || ! is_finite($accounting['closedPositionSize'])
+            || ! is_finite($accounting['closePrice'])) {
+            throw new InvalidArgumentException('Native exit-fill accounting must be finite.');
         }
-        $fillProfitLoss = $grossProfitLoss;
-        if (! is_finite($fillProfitLoss)) {
-            throw new InvalidArgumentException('Exit fill profit/loss must be finite.');
-        }
-        $totalCosts = $this->sumCosts($tradeCosts);
-        $netProfitLoss = (float) Number::of($fillProfitLoss)->sub($totalCosts)->value();
-        $this->grossRealizedProfitLoss = (float) Number::of($this->grossRealizedProfitLoss)
-            ->add($fillProfitLoss)
-            ->value();
-        $this->realizedProfitLoss = (float) Number::of($this->realizedProfitLoss)
-            ->add($netProfitLoss)
-            ->value();
-        $this->addTradeCosts($tradeCosts);
-        $this->remainingPositionSize = max(0.0, $this->remainingPositionSize - $quantity);
-        $this->closedPositionSize += $quantity;
+        $this->grossRealizedProfitLoss = $accounting['grossRealizedProfitLoss'];
+        $this->realizedProfitLoss = $accounting['realizedProfitLoss'];
+        $this->remainingPositionSize = $accounting['remainingPositionSize'];
+        $this->closedPositionSize = $accounting['closedPositionSize'];
+        $this->closePrice = $accounting['closePrice'];
+        $this->addTradeCosts($tradeCosts, $updatedTradeCostTotals);
         $this->exitFills = $this->exitFills->append(new BacktestExitFill(
             quantity: $quantity,
             price: $price,
@@ -190,29 +205,22 @@ class BacktestOrderHistoryEntry implements JsonSerializable
             tradeCosts: array_filter($tradeCosts, static fn (float $cost): bool => $cost > 0),
             requestedQuantity: $requestedQuantity,
             remainingQuantity: $this->remainingPositionSize,
-            fillRatio: $requestedQuantity > 0 ? $quantity / $requestedQuantity : 0.0,
-            status: $this->remainingPositionSize <= 0.000000000001 ? 'filled' : 'partially_filled',
+            fillRatio: $accounting['fillRatio'],
+            status: $accounting['status'],
         ));
-        $this->closePrice = $this->closedPositionSize === $quantity
-            ? $price
-            : (float) Number::of($this->closePrice)
-                ->mul($this->closedPositionSize - $quantity)
-                ->add(Number::of($price)->mul($quantity))
-                ->div($this->closedPositionSize)
-                ->value();
 
         return $netProfitLoss;
     }
 
     /** @param array<string, float> $tradeCosts */
-    public function recordEntryTradeCosts(array $tradeCosts): void
-    {
-        $totalCosts = $this->sumCosts($tradeCosts);
-        $this->realizedProfitLoss = (float) Number::of($this->realizedProfitLoss)
-            ->sub($totalCosts)
-            ->value();
-        $this->addTradeCosts($tradeCosts);
-        if ($totalCosts->compare(0) <= 0) {
+    public function recordEntryTradeCosts(
+        array $tradeCosts,
+        float $realizedProfitLoss,
+        array $updatedTradeCostTotals,
+    ): void {
+        $this->realizedProfitLoss = $realizedProfitLoss;
+        $this->addTradeCosts($tradeCosts, $updatedTradeCostTotals);
+        if (array_filter($tradeCosts, static fn (float $cost): bool => $cost > 0) === []) {
             return;
         }
 
@@ -242,62 +250,69 @@ class BacktestOrderHistoryEntry implements JsonSerializable
         $this->chargedOrderCosts["{$component}:{$side}"] = true;
     }
 
-    public function consumeEntryNotionalDays(float $quantity, string $exitDate): float
+    /**
+     * @return list<array{quantity: float, price: float, timestamp: int}>
+     */
+    public function entryLots(): array
     {
-        $remaining = min($quantity, $this->remainingPositionSize);
-        $exitTimestamp = $this->timestamp($exitDate);
-        $notionalDaysInSeconds = Number::of(0);
+        return array_values($this->entryLots);
+    }
 
-        foreach ($this->entryLots as $index => $lot) {
-            if ($remaining <= 0) {
-                break;
-            }
-            $consumed = min($remaining, $lot['quantity']);
-            $durationSeconds = $exitTimestamp - $lot['timestamp'];
-            if ($durationSeconds < 0) {
-                throw new InvalidArgumentException('An exit fill cannot precede its entry fill.');
-            }
-            $notionalDaysInSeconds = $notionalDaysInSeconds->add(
-                Number::of($consumed)
-                    ->mul($lot['price'])
-                    ->mul($durationSeconds),
-            );
-            $remaining -= $consumed;
-            $lot['quantity'] -= $consumed;
-            if ($lot['quantity'] <= 0.000000000001) {
-                unset($this->entryLots[$index]);
-            } else {
-                $this->entryLots[$index] = $lot;
-            }
-        }
-        if ($remaining > 0.000000000001) {
-            throw new InvalidArgumentException('Exit quantity exceeds the remaining entry fill quantities.');
+    /**
+     * @param  list<array{quantity: float, price: float, timestamp: int}>  $remainingEntryLots
+     */
+    public function applyRemainingEntryLots(array $remainingEntryLots): void
+    {
+        if (! array_is_list($remainingEntryLots)
+            || count($remainingEntryLots) !== count($this->entryLots)) {
+            throw new InvalidArgumentException('Remaining entry lots must match the current entry fills.');
         }
 
-        return (float) $notionalDaysInSeconds->div(86400)->value();
+        foreach (array_values($this->entryLots) as $position => $lot) {
+            $remainingLot = $remainingEntryLots[$position];
+            if (! is_array($remainingLot)
+                || ! isset($remainingLot['quantity'], $remainingLot['price'], $remainingLot['timestamp'])
+                || ! is_numeric($remainingLot['quantity'])
+                || ! is_numeric($remainingLot['price'])
+                || ! is_int($remainingLot['timestamp'])
+                || ! is_finite((float) $remainingLot['quantity'])
+                || (float) $remainingLot['quantity'] < 0
+                || (float) $remainingLot['quantity'] > $lot['quantity']
+                || (float) $remainingLot['price'] !== $lot['price']
+                || $remainingLot['timestamp'] !== $lot['timestamp']) {
+                throw new InvalidArgumentException('Native remaining entry-lot state is invalid.');
+            }
+        }
+
+        $updatedLots = [];
+        foreach ($remainingEntryLots as $lot) {
+            if ($lot['quantity'] > 0.000000000001) {
+                $updatedLots[] = $lot;
+            }
+        }
+        $this->entryLots = $updatedLots;
     }
 
     /** @param array<string, float> $tradeCosts */
-    private function addTradeCosts(array $tradeCosts): void
-    {
+    private function addTradeCosts(
+        array $tradeCosts,
+        array $updatedTradeCostTotals,
+    ): void {
         foreach ($tradeCosts as $component => $cost) {
             if (! array_key_exists($component, $this->tradeCostTotals) || ! is_finite($cost) || $cost < 0) {
                 throw new InvalidArgumentException("Invalid trade cost for component {$component}.");
             }
-            $this->tradeCostTotals[$component] = (float) Number::of($this->tradeCostTotals[$component])
-                ->add($cost)
-                ->value();
         }
-    }
 
-    /** @param array<string, float> $tradeCosts */
-    private function sumCosts(array $tradeCosts): Number
-    {
-        return array_reduce(
-            $tradeCosts,
-            static fn (Number $total, float $cost): Number => $total->add($cost),
-            Number::of(0),
-        );
+        if (array_keys($updatedTradeCostTotals) !== array_keys($this->tradeCostTotals)) {
+            throw new InvalidArgumentException('Updated trade-cost totals must match the order cost components.');
+        }
+        foreach ($updatedTradeCostTotals as $component => $total) {
+            if (! is_finite($total) || $total < 0) {
+                throw new InvalidArgumentException("Invalid updated trade-cost total for component {$component}.");
+            }
+        }
+        $this->tradeCostTotals = $updatedTradeCostTotals;
     }
 
     private function timestamp(string $date): int

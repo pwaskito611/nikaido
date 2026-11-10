@@ -26,6 +26,7 @@ use App\Feature\MarketPairs\Data\MarketPairQuantityUnit;
 use App\Feature\MarketPairs\Model\MarketPair;
 use App\Feature\MarketPairs\Repository\MarketPairRepository;
 use App\Feature\MarketPrice\Model\MarketPrice;
+use App\Platform\Native\NativeKernel;
 use App\Platform\Strategy\Strategy;
 use DateTimeImmutable;
 use DateTimeInterface;
@@ -437,10 +438,32 @@ class SpecificPairBacktestDomainTest extends TestCase
             requestedPositionSize: 100.0,
             capitalAtOpen: 10_000.0,
         );
+        $native = new NativeKernel;
 
         for ($fill = 0; $fill < 100; $fill++) {
-            $order->recordEntryFill(1.0, 10.0, '2026-10-09 09:00:00', 'ask_open');
-            $order->recordEntryTradeCosts(['commission' => 0.1]);
+            $entryAccounting = $native->backtestRecordEntryFill(
+                $order->entryPrice,
+                $order->positionSize,
+                $order->remainingPositionSize,
+                $order->remainingEntryQuantity,
+                1.0,
+                10.0,
+                $order->stopLoss,
+                $order->pnlMultiplier,
+            );
+            $order->recordEntryFill(1.0, 10.0, '2026-10-09 09:00:00', 'ask_open', $entryAccounting);
+
+            $tradeCosts = ['commission' => 0.1];
+            $components = array_keys($order->tradeCostTotals);
+            $updatedTotals = array_combine($components, $native->backtestAccumulateTradeCostTotals(
+                array_values($order->tradeCostTotals),
+                array_map(static fn (string $component): float => $tradeCosts[$component] ?? 0.0, $components),
+            ));
+            $realizedProfitLoss = $native->backtestApplyCapitalAdjustments(
+                $order->realizedProfitLoss,
+                [-0.1],
+            );
+            $order->recordEntryTradeCosts($tradeCosts, $realizedProfitLoss, $updatedTotals);
         }
 
         $this->assertSame(10.0, $order->tradeCostTotals['commission']);

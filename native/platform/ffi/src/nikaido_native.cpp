@@ -1,14 +1,23 @@
 #include "nikaido_native.h"
 
 #include "modules/backtest/Process/CandleCapacity.hpp"
+#include "modules/backtest/Process/CapitalAccounting.hpp"
+#include "modules/backtest/Process/CashFlowAmount.hpp"
+#include "modules/backtest/Process/CashFlowEligibility.hpp"
 #include "modules/backtest/Process/DynamicSlippage.hpp"
+#include "modules/backtest/Process/EntryFillAccounting.hpp"
+#include "modules/backtest/Process/EntryNotionalDays.hpp"
+#include "modules/backtest/Process/ExcursionExtremes.hpp"
 #include "modules/backtest/Process/EntryPreparation.hpp"
+#include "modules/backtest/Process/ExitFillAccounting.hpp"
 #include "modules/backtest/Process/IntrabarSimulation.hpp"
 #include "modules/backtest/Process/OrderExecution.hpp"
 #include "modules/backtest/Process/PartialFill.hpp"
 #include "modules/backtest/Process/PortfolioEventOrdering.hpp"
+#include "modules/backtest/Process/RandomSlippage.hpp"
 #include "modules/backtest/Process/RealizedProfitLoss.hpp"
 #include "modules/backtest/Process/SlippagePrice.hpp"
+#include "modules/backtest/Process/TradeCostTotals.hpp"
 #include "modules/backtest/Process/TradeCosts.hpp"
 #include "modules/evaluation/Process/MonteCarlo.hpp"
 
@@ -16,7 +25,7 @@
 
 extern "C" {
 
-uint32_t nkb_abi_version(void) { return 10; }
+uint32_t nkb_abi_version(void) { return 28; }
 
 int32_t nkb_build_intrabar(const NkbCandle *candles, uint64_t candle_count,
                            NkbIntrabarPoint *output, uint64_t output_capacity) {
@@ -91,6 +100,19 @@ int32_t nkb_trade_costs(const double *rates, const int32_t *methods,
                                         output_costs);
 }
 
+int32_t nkb_backtest_transaction_costs(
+    const double *rates, const int32_t *methods, const int32_t *enabled,
+    const int32_t *applies_to, const int32_t *already_charged,
+    uint64_t component_count, int32_t side, double position_quantity,
+    double quantity_multiplier, double execution_price,
+    double *output_costs, int32_t *output_applies,
+    int32_t *output_newly_charged) {
+  return nikaido::backtest::backtest_transaction_costs(
+      rates, methods, enabled, applies_to, already_charged, component_count,
+      side, position_quantity, quantity_multiplier, execution_price,
+      output_costs, output_applies, output_newly_charged);
+}
+
 int32_t nkb_sort_portfolio_events(const NkbPortfolioSortEvent *events,
                                   uint64_t event_count,
                                   uint64_t *sorted_indices,
@@ -105,6 +127,80 @@ int32_t nkb_backtest_resolve_exit(const NkbBacktestExitInput *input,
     return NKB_STATUS_INVALID_ARGUMENT;
   }
   const auto result = nikaido::backtest::resolve_exit(*input);
+  if (!result) {
+    return result.error() ==
+                   nikaido::backtest::OrderExecutionError::invalid_argument
+               ? NKB_STATUS_INVALID_ARGUMENT
+               : NKB_STATUS_INVALID_VALUE;
+  }
+  *output = *result;
+  return NKB_STATUS_OK;
+}
+
+int32_t nkb_backtest_resolve_order_exit(
+    const NkbBacktestExitInput *input, int32_t has_open_position,
+    int32_t strategy_close_requested, NkbBacktestExitResult *output) {
+  if (input == nullptr || output == nullptr) {
+    return NKB_STATUS_INVALID_ARGUMENT;
+  }
+  const auto result = nikaido::backtest::resolve_order_exit(
+      *input, has_open_position, strategy_close_requested);
+  if (!result) {
+    return result.error() ==
+                   nikaido::backtest::OrderExecutionError::invalid_argument
+               ? NKB_STATUS_INVALID_ARGUMENT
+               : NKB_STATUS_INVALID_VALUE;
+  }
+  *output = *result;
+  return NKB_STATUS_OK;
+}
+
+int32_t nkb_backtest_resolve_limit_entry(
+    const NkbBacktestLimitEntryInput *input,
+    NkbBacktestLimitEntryResult *output) {
+  if (input == nullptr || output == nullptr) {
+    return NKB_STATUS_INVALID_ARGUMENT;
+  }
+  const auto result = nikaido::backtest::resolve_limit_entry(*input);
+  if (!result) {
+    return result.error() ==
+                   nikaido::backtest::OrderExecutionError::invalid_argument
+               ? NKB_STATUS_INVALID_ARGUMENT
+               : NKB_STATUS_INVALID_VALUE;
+  }
+  *output = *result;
+  return NKB_STATUS_OK;
+}
+
+int32_t nkb_backtest_limit_execution_price(
+    const NkbBacktestLimitExecutionInput *input,
+    NkbBacktestLimitExecutionResult *output) {
+  if (input == nullptr || output == nullptr) {
+    return NKB_STATUS_INVALID_ARGUMENT;
+  }
+  const auto result = nikaido::backtest::limit_execution_price(*input);
+  if (!result) {
+    return result.error() ==
+                   nikaido::backtest::OrderExecutionError::invalid_argument
+               ? NKB_STATUS_INVALID_ARGUMENT
+               : NKB_STATUS_INVALID_VALUE;
+  }
+  *output = *result;
+  return NKB_STATUS_OK;
+}
+
+int32_t nkb_backtest_observe_intrabar_price(
+    int32_t phase, int32_t is_ask, const double *generic_prices,
+    const double *bid_prices, const double *ask_prices,
+    NkbBacktestObservedPriceResult *output) {
+  if (generic_prices == nullptr || bid_prices == nullptr ||
+      ask_prices == nullptr || output == nullptr) {
+    return NKB_STATUS_INVALID_ARGUMENT;
+  }
+  const auto result = nikaido::backtest::observe_intrabar_price(
+      phase, is_ask, std::span<const double>{generic_prices, 7},
+      std::span<const double>{bid_prices, 7},
+      std::span<const double>{ask_prices, 7});
   if (!result) {
     return result.error() ==
                    nikaido::backtest::OrderExecutionError::invalid_argument
@@ -139,6 +235,66 @@ int32_t nkb_backtest_check_margin(const NkbBacktestMarginInput *input,
   }
   *output = *result;
   return NKB_STATUS_OK;
+}
+
+int32_t nkb_backtest_record_entry_fill(const NkbBacktestEntryFillInput *input,
+                                       NkbBacktestEntryFillResult *output) {
+  if (input == nullptr || output == nullptr) {
+    return NKB_STATUS_INVALID_ARGUMENT;
+  }
+  const auto result = nikaido::backtest::record_entry_fill(*input);
+  if (!result) {
+    return NKB_STATUS_INVALID_VALUE;
+  }
+  *output = *result;
+  return NKB_STATUS_OK;
+}
+
+int32_t nkb_backtest_update_excursion_extremes(
+    const NkbBacktestExcursionInput *input,
+    NkbBacktestExcursionResult *output) {
+  if (input == nullptr || output == nullptr) {
+    return NKB_STATUS_INVALID_ARGUMENT;
+  }
+  return nikaido::backtest::update_excursion_extremes(*input, *output);
+}
+
+int32_t nkb_backtest_record_exit_fill(const NkbBacktestExitFillInput *input,
+                                      const double *trade_costs,
+                                      uint64_t trade_cost_count,
+                                      NkbBacktestExitFillResult *output) {
+  if (input == nullptr || output == nullptr) {
+    return NKB_STATUS_INVALID_ARGUMENT;
+  }
+  const auto result = nikaido::backtest::record_exit_fill(*input, trade_costs,
+                                                          trade_cost_count);
+  if (!result) {
+    return result.error() ==
+                   nikaido::backtest::ExitFillAccountingError::overflow
+               ? NKB_STATUS_OVERFLOW
+               : NKB_STATUS_INVALID_VALUE;
+  }
+  *output = *result;
+  return NKB_STATUS_OK;
+}
+
+int32_t nkb_backtest_apply_capital_adjustments(double current_capital,
+                                               const double *adjustments,
+                                               uint64_t adjustment_count,
+                                               double *output_capital) {
+  if (output_capital == nullptr) {
+    return NKB_STATUS_INVALID_ARGUMENT;
+  }
+  return nikaido::backtest::apply_capital_adjustments(
+      current_capital, adjustments, adjustment_count, *output_capital);
+}
+
+int32_t nkb_backtest_accumulate_cost_totals(const double *current_totals,
+                                            const double *costs,
+                                            uint64_t cost_count,
+                                            double *output_totals) {
+  return nikaido::backtest::accumulate_trade_cost_totals(
+      current_totals, costs, cost_count, output_totals);
 }
 
 int32_t nkb_backtest_dynamic_slippage(const NkbDynamicSlippageInput *input,
@@ -185,6 +341,23 @@ int32_t nkb_backtest_apply_slippage(const NkbBacktestSlippageInput *input,
   return NKB_STATUS_OK;
 }
 
+int32_t nkb_backtest_sample_random_slippage(
+    const NkbBacktestRandomSlippageInput *input,
+    double *output_slippage_pips) {
+  if (input == nullptr || output_slippage_pips == nullptr) {
+    return NKB_STATUS_INVALID_ARGUMENT;
+  }
+  const auto result = nikaido::backtest::sample_random_slippage(*input);
+  if (!result) {
+    return result.error() ==
+                   nikaido::backtest::RandomSlippageError::invalid_input
+               ? NKB_STATUS_INVALID_VALUE
+               : NKB_STATUS_OVERFLOW;
+  }
+  *output_slippage_pips = *result;
+  return NKB_STATUS_OK;
+}
+
 int32_t
 nkb_backtest_realized_profit_loss(const NkbBacktestProfitLossInput *input,
                                   double *output_profit_loss) {
@@ -199,6 +372,73 @@ nkb_backtest_realized_profit_loss(const NkbBacktestProfitLossInput *input,
                : NKB_STATUS_OVERFLOW;
   }
   *output_profit_loss = *result;
+  return NKB_STATUS_OK;
+}
+
+int32_t nkb_backtest_cash_flow_amount(const NkbBacktestCashFlowInput *input,
+                                      double *output_amount) {
+  if (input == nullptr || output_amount == nullptr) {
+    return NKB_STATUS_INVALID_ARGUMENT;
+  }
+  const auto result = nikaido::backtest::cash_flow_amount(*input);
+  if (!result) {
+    return result.error() ==
+                   nikaido::backtest::CashFlowAmountError::invalid_input
+               ? NKB_STATUS_INVALID_VALUE
+               : NKB_STATUS_OVERFLOW;
+  }
+  *output_amount = *result;
+  return NKB_STATUS_OK;
+}
+
+int32_t nkb_backtest_evaluate_cash_flow(
+    const NkbBacktestCashFlowEligibilityInput *input,
+    NkbBacktestCashFlowEligibilityResult *output) {
+  if (input == nullptr || output == nullptr) {
+    return NKB_STATUS_INVALID_ARGUMENT;
+  }
+  return nikaido::backtest::evaluate_cash_flow(*input, *output);
+}
+
+int32_t nkb_backtest_consume_entry_notional_days(
+    const NkbBacktestEntryLot *entry_lots, uint64_t entry_lot_count,
+    double exit_quantity, int64_t exit_timestamp, double *output_notional_days,
+    double *output_consumed_quantities,
+    NkbBacktestEntryLot *output_remaining_entry_lots) {
+  if (entry_lot_count > 1'000'000 ||
+      (entry_lot_count > 0 &&
+       (entry_lots == nullptr || output_consumed_quantities == nullptr ||
+        output_remaining_entry_lots == nullptr)) ||
+      output_notional_days == nullptr) {
+    return NKB_STATUS_INVALID_ARGUMENT;
+  }
+  const auto lots =
+      entry_lot_count == 0
+          ? std::span<const NkbBacktestEntryLot>{}
+          : std::span<const NkbBacktestEntryLot>{
+                entry_lots, static_cast<std::size_t>(entry_lot_count)};
+  const auto result = nikaido::backtest::consume_entry_notional_days(
+      lots, exit_quantity, exit_timestamp);
+  if (!result) {
+    switch (result.error()) {
+    case nikaido::backtest::EntryNotionalDaysError::invalid_input:
+      return NKB_STATUS_INVALID_VALUE;
+    case nikaido::backtest::EntryNotionalDaysError::exit_precedes_entry:
+      return NKB_STATUS_EXIT_PRECEDES_ENTRY;
+    case nikaido::backtest::EntryNotionalDaysError::insufficient_entry_quantity:
+      return NKB_STATUS_INSUFFICIENT_ENTRY_QUANTITY;
+    case nikaido::backtest::EntryNotionalDaysError::overflow:
+      return NKB_STATUS_OVERFLOW;
+    }
+    return NKB_STATUS_INTERNAL_ERROR;
+  }
+
+  *output_notional_days = result->notional_days;
+  for (std::size_t index = 0; index < result->consumed_quantities.size();
+       ++index) {
+    output_consumed_quantities[index] = result->consumed_quantities[index];
+    output_remaining_entry_lots[index] = result->remaining_entry_lots[index];
+  }
   return NKB_STATUS_OK;
 }
 

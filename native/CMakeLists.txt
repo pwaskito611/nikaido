@@ -24,16 +24,25 @@ add_library(
     nikaido_native
     SHARED
     platform/ffi/src/nikaido_native.cpp
+    modules/backtest/Process/CapitalAccounting.cpp
     modules/backtest/Process/CandleCapacity.cpp
+    modules/backtest/Process/CashFlowAmount.cpp
+    modules/backtest/Process/CashFlowEligibility.cpp
     modules/backtest/Process/DynamicSlippage.cpp
+    modules/backtest/Process/EntryFillAccounting.cpp
+    modules/backtest/Process/EntryNotionalDays.cpp
+    modules/backtest/Process/ExcursionExtremes.cpp
+    modules/backtest/Process/ExitFillAccounting.cpp
     modules/backtest/Process/EntryPreparation.cpp
     modules/backtest/Process/IntrabarSimulation.cpp
     modules/backtest/Process/OrderExecution.cpp
     modules/backtest/Process/PartialFill.cpp
     modules/backtest/Process/PortfolioEventOrdering.cpp
+    modules/backtest/Process/RandomSlippage.cpp
     modules/backtest/Process/RealizedProfitLoss.cpp
     modules/backtest/Process/SlippagePrice.cpp
     modules/backtest/Process/TradeCosts.cpp
+    modules/backtest/Process/TradeCostTotals.cpp
     modules/events-runner/Process/EventsRunner.cpp
     modules/evaluation/Process/MonteCarlo.cpp
     ../src/main.cpp
@@ -82,16 +91,25 @@ if(BUILD_TESTING)
     add_executable(
         nikaido_backtest_tests
         modules/backtest/tests/backtest_execution_tests.cpp
+        modules/backtest/Process/CapitalAccounting.cpp
         modules/backtest/Process/CandleCapacity.cpp
+        modules/backtest/Process/CashFlowAmount.cpp
+        modules/backtest/Process/CashFlowEligibility.cpp
         modules/backtest/Process/DynamicSlippage.cpp
+        modules/backtest/Process/EntryFillAccounting.cpp
+        modules/backtest/Process/EntryNotionalDays.cpp
+        modules/backtest/Process/ExcursionExtremes.cpp
+        modules/backtest/Process/ExitFillAccounting.cpp
         modules/backtest/Process/EntryPreparation.cpp
         modules/backtest/Process/IntrabarSimulation.cpp
         modules/backtest/Process/OrderExecution.cpp
         modules/backtest/Process/PartialFill.cpp
         modules/backtest/Process/PortfolioEventOrdering.cpp
+        modules/backtest/Process/RandomSlippage.cpp
         modules/backtest/Process/RealizedProfitLoss.cpp
         modules/backtest/Process/SlippagePrice.cpp
         modules/backtest/Process/TradeCosts.cpp
+        modules/backtest/Process/TradeCostTotals.cpp
     )
     nikaido_configure_cpp_target(nikaido_backtest_tests)
     target_include_directories(nikaido_backtest_tests

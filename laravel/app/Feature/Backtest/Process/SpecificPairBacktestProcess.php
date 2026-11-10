@@ -61,7 +61,7 @@ class SpecificPairBacktestProcess
         $this->native = $native ?? new NativeKernel;
         $this->partialFill = new PartialFill($this->native);
         $this->tradeCostCalculator = new TradeCostCalculator($this->native);
-        $this->buildIntrabarEvents = $buildIntrabarEvents ?? new BuildIntrabarSimulationEventsProcess;
+        $this->buildIntrabarEvents = $buildIntrabarEvents ?? new BuildIntrabarSimulationEventsProcess($this->native);
     }
 
     public function execute(
@@ -186,31 +186,44 @@ class SpecificPairBacktestProcess
 
             if ($config->includeCashFlows) {
                 foreach ($cashFlows->availableAt($candle->price_date) as $cashFlow) {
-                    if ($cashFlow->eventType !== 'dividend_adjustment'
-                        || $cashFlow->exDate === null
-                        || $cashFlow->exDate > $candle->price_date
-                        || $cashFlow->availableAt > $cashFlow->exDate
-                        || ! in_array($cashFlow->status, ['confirmed', 'paid'], true)
-                        || isset($processedCashFlows[$cashFlow->id])) {
+                    $order = $openOrderIndex === null
+                        ? null
+                        : $orderHistory->at($openOrderIndex);
+                    $evaluation = $this->native->backtestEvaluateCashFlow(
+                        true,
+                        $cashFlow->eventType === 'dividend_adjustment',
+                        $cashFlow->exDate === null ? null : $this->timestampMicros($cashFlow->exDate),
+                        $this->timestampMicros($cashFlow->availableAt),
+                        $this->timestampMicros($candle->price_date),
+                        match ($cashFlow->status) {
+                            'confirmed' => 1,
+                            'paid' => 2,
+                            default => 0,
+                        },
+                        isset($processedCashFlows[$cashFlow->id]),
+                        $order?->remainingPositionSize,
+                        $cashFlow->amountPerUnit,
+                        $order === null || $order->signal !== StrategySignal::Short->value,
+                    );
+                    if (! $evaluation['eligible']) {
                         continue;
                     }
 
                     $processedCashFlows[$cashFlow->id] = true;
-                    if ($openOrderIndex === null) {
+                    if ($order === null) {
                         continue;
                     }
 
-                    $order = $orderHistory->at($openOrderIndex);
                     $eligibleQuantity = $order->remainingPositionSize;
                     if ($eligibleQuantity <= 0.000000000001) {
                         continue;
                     }
 
-                    $direction = $order->signal === StrategySignal::Short->value ? -1.0 : 1.0;
-                    $amount = $cashFlow->amountPerUnit
-                        * $eligibleQuantity
-                        * $direction;
-                    $currentCapital = (float) Number::of($currentCapital)->add($amount)->value();
+                    $amount = $evaluation['amount'];
+                    $currentCapital = $this->native->backtestApplyCapitalAdjustments(
+                        $currentCapital,
+                        [$amount],
+                    );
                     $cashFlowHistory[] = [
                         'event_id' => $cashFlow->id,
                         'event_type' => $cashFlow->eventType,
@@ -222,6 +235,7 @@ class SpecificPairBacktestProcess
                         'amount' => $amount,
                     ];
                 }
+
             }
 
             if ($pendingEntry !== null) {
@@ -299,21 +313,22 @@ class SpecificPairBacktestProcess
                                 $slippageCalculator,
                             );
                             if ($order->requestedEntryPrice !== null) {
-                                $entryPrice = $order->signal === StrategySignal::Long->value
-                                    ? min($order->requestedEntryPrice, $entryPrice)
-                                    : max($order->requestedEntryPrice, $entryPrice);
+                                $entryPrice = $this->native->capBacktestLimitExecutionPrice(
+                                    $entryPrice,
+                                    $order->requestedEntryPrice,
+                                    $order->signal === StrategySignal::Long->value,
+                                );
                             }
-                            $order->recordEntryFill(
+                            $this->recordEntryFill(
+                                $order,
                                 $fillQuantity,
                                 $entryPrice,
                                 $candle->price_date->format('Y-m-d H:i:s'),
                                 $entry->second(),
                             );
                             $entryCosts = $this->transactionCosts($order, $fillQuantity, $entryPrice, $config, 'entry');
-                            $order->recordEntryTradeCosts($entryCosts);
-                            $currentCapital = (float) Number::of($currentCapital)
-                                ->sub($this->sumCosts($entryCosts))
-                                ->value();
+                            $this->recordEntryTradeCosts($order, $entryCosts);
+                            $currentCapital = $this->applyEntryCostsToCapital($currentCapital, $entryCosts);
                         }
                         $filledLimitThisCandle = $order->requestedEntryPrice !== null;
                         if ($entryDecisionIndex !== null) {
@@ -331,22 +346,21 @@ class SpecificPairBacktestProcess
                 }
 
                 if (! $filledLimitThisCandle) {
-                    $this->updateClosestToStopLoss($order, $candle);
-                    $this->updateClosestToTakeProfit($order, $candle);
-                    $this->updateExcursionExtremes($order, $candle);
+                    $this->updateOrderPriceObservations($order, $candle);
                 }
 
-                $closeReason = $filledLimitThisCandle
-                    ? null
-                    : ($order->pendingExitReason->getOrElse(null) ?? (
-                        $order->remainingPositionSize > 0
-                            ? $this->getPriceExitReason($order, $candle)
-                            : null
-                    ));
-
-                if ($closeReason === null && $decision?->signal === StrategySignal::Close) {
-                    $closeReason = 'close';
-                }
+                $exitResolution = $filledLimitThisCandle
+                    ? ['reason' => null, 'price' => null, 'priceSource' => null]
+                    : $this->native->resolveBacktestExit(
+                        $candle,
+                        StrategySignal::from($order->signal),
+                        $order->stopLoss,
+                        $order->takeProfit,
+                        $order->pendingExitReason->getOrElse(null),
+                        $order->remainingPositionSize > 0,
+                        $decision?->signal === StrategySignal::Close,
+                    );
+                $closeReason = $exitResolution['reason'];
 
                 if ($closeReason !== null) {
                     $order->cancelledEntryQuantity += $order->remainingEntryQuantity;
@@ -354,9 +368,8 @@ class SpecificPairBacktestProcess
                     $order->pendingExitReason = $order->pendingExitReason->orElse(Option::some($closeReason));
                     $order->pendingExitRequestedQuantity = $order->pendingExitRequestedQuantity
                         ->orElse(Option::some($order->remainingPositionSize));
-                    $close = $this->closePrice($order, $candle, $closeReason);
-                    $referencePrice = $close->first()->getOrNull();
-                    $priceSource = $close->second();
+                    $referencePrice = $exitResolution['price'];
+                    $priceSource = $exitResolution['priceSource'] ?? $closeReason;
                     if ($referencePrice === null) {
                         throw new UnexpectedValueException('Cannot calculate trade profit or loss without a closing price.');
                     }
@@ -387,7 +400,13 @@ class SpecificPairBacktestProcess
                         $exitDate = $candle->price_date->format('Y-m-d H:i:s');
                         $exitCosts = $this->transactionCosts($order, $fillQuantity, $exitPrice, $config, 'exit');
                         if ($config->tradeCosts->enabled) {
-                            $notionalDays = $order->consumeEntryNotionalDays($fillQuantity, $exitDate);
+                            $notionalDaysResult = $this->native->backtestConsumeEntryNotionalDays(
+                                $order->entryLots(),
+                                min($fillQuantity, $order->remainingPositionSize),
+                                $candle->price_date->getTimestamp(),
+                            );
+                            $order->applyRemainingEntryLots($notionalDaysResult['remainingEntryLots']);
+                            $notionalDays = $notionalDaysResult['notionalDays'];
                             $components = $config->tradeCosts->components();
                             if ($order->signal === StrategySignal::Short->value) {
                                 $exitCosts['borrow_fee'] = $this->tradeCostCalculator->holding(
@@ -400,25 +419,19 @@ class SpecificPairBacktestProcess
                                 $notionalDays,
                             );
                         }
-                        $grossProfitLoss = $this->native->backtestRealizedProfitLoss(
-                            $order->entryPrice,
-                            $exitPrice,
-                            $fillQuantity,
-                            $order->pnlMultiplier,
-                            $order->signal === StrategySignal::Long->value,
-                        );
-                        $fillProfitLoss = $order->recordExitFill(
+                        $fillProfitLoss = $this->recordExitFill(
+                            $order,
                             $fillQuantity,
                             $exitPrice,
                             $exitDate,
                             $priceSource,
                             $closeReason,
                             $exitCosts,
-                            $grossProfitLoss,
                         );
-                        $currentCapital = (float) Number::of($currentCapital)
-                            ->add($fillProfitLoss)
-                            ->value();
+                        $currentCapital = $this->native->backtestApplyCapitalAdjustments(
+                            $currentCapital,
+                            [$fillProfitLoss],
+                        );
                         $order->recordExitCapitalAfter($currentCapital);
                     }
 
@@ -547,6 +560,11 @@ class SpecificPairBacktestProcess
         );
     }
 
+    private function timestampMicros(\DateTimeInterface $timestamp): int
+    {
+        return ($timestamp->getTimestamp() * 1_000_000) + (int) $timestamp->format('u');
+    }
+
     private function validateEntryIntent(
         StrategyDecision $decision,
         string $quantityUnit,
@@ -647,9 +665,11 @@ class SpecificPairBacktestProcess
                 $slippageCalculator,
             );
             if ($decision->limitPrice !== null) {
-                $entryPrice = $decision->signal === StrategySignal::Long
-                    ? min($decision->limitPrice, $entryPrice)
-                    : max($decision->limitPrice, $entryPrice);
+                $entryPrice = $this->native->capBacktestLimitExecutionPrice(
+                    $entryPrice,
+                    $decision->limitPrice,
+                    $decision->signal === StrategySignal::Long,
+                );
             }
         }
         $margin = $this->native->checkBacktestInitialMargin(
@@ -665,13 +685,120 @@ class SpecificPairBacktestProcess
             return Pair::of(Option::none(), $capital);
         }
         if ($fillQuantity > 0) {
-            $order->recordEntryFill($fillQuantity, $entryPrice, $openDate, $entryPriceSource);
+            $this->recordEntryFill(
+                $order,
+                $fillQuantity,
+                $entryPrice,
+                $openDate,
+                $entryPriceSource,
+            );
             $fillCosts = $this->transactionCosts($order, $fillQuantity, $entryPrice, $config, 'entry');
-            $order->recordEntryTradeCosts($fillCosts);
-            $capital = (float) Number::of($capital)->sub($this->sumCosts($fillCosts))->value();
+            $this->recordEntryTradeCosts($order, $fillCosts);
+            $capital = $this->applyEntryCostsToCapital($capital, $fillCosts);
         }
 
         return Pair::of(Option::some($order), $capital);
+    }
+
+    private function recordEntryFill(
+        BacktestOrderHistoryEntry $order,
+        float $quantity,
+        float $price,
+        string $date,
+        string $source,
+    ): void {
+        $accounting = $this->native->backtestRecordEntryFill(
+            $order->entryPrice,
+            $order->positionSize,
+            $order->remainingPositionSize,
+            $order->remainingEntryQuantity,
+            $quantity,
+            $price,
+            $order->stopLoss,
+            $order->pnlMultiplier,
+        );
+        $order->recordEntryFill($quantity, $price, $date, $source, $accounting);
+    }
+
+    /** @param array<string, float> $tradeCosts */
+    private function recordExitFill(
+        BacktestOrderHistoryEntry $order,
+        float $quantity,
+        float $price,
+        string $date,
+        string $source,
+        string $reason,
+        array $tradeCosts,
+    ): float {
+        $accounting = $this->native->backtestRecordExitFill(
+            $order->entryPrice,
+            $price,
+            $quantity,
+            $order->pnlMultiplier,
+            $order->signal === StrategySignal::Long->value,
+            $order->remainingPositionSize,
+            $order->closedPositionSize,
+            $order->closePrice,
+            $order->realizedProfitLoss,
+            $order->grossRealizedProfitLoss,
+            array_values($tradeCosts),
+        );
+        $updatedTradeCostTotals = $this->accumulateTradeCostTotals($order, $tradeCosts);
+
+        return $order->recordExitFill(
+            $price,
+            $date,
+            $source,
+            $reason,
+            $tradeCosts,
+            accounting: $accounting,
+            updatedTradeCostTotals: $updatedTradeCostTotals,
+        );
+    }
+
+    /** @param array<string, float> $entryCosts */
+    private function applyEntryCostsToCapital(float $capital, array $entryCosts): float
+    {
+        return $this->native->backtestApplyCapitalAdjustments(
+            $capital,
+            array_map(static fn (float $cost): float => -$cost, array_values($entryCosts)),
+        );
+    }
+
+    /** @param array<string, float> $entryCosts */
+    private function recordEntryTradeCosts(
+        BacktestOrderHistoryEntry $order,
+        array $entryCosts,
+    ): void {
+        $realizedProfitLoss = $this->native->backtestApplyCapitalAdjustments(
+            $order->realizedProfitLoss,
+            array_map(static fn (float $cost): float => -$cost, array_values($entryCosts)),
+        );
+        $updatedTradeCostTotals = $this->accumulateTradeCostTotals($order, $entryCosts);
+        $order->recordEntryTradeCosts($entryCosts, $realizedProfitLoss, $updatedTradeCostTotals);
+    }
+
+    /** @param array<string, float> $tradeCosts
+     * @return array<string, float>
+     */
+    private function accumulateTradeCostTotals(
+        BacktestOrderHistoryEntry $order,
+        array $tradeCosts,
+    ): array {
+        $components = array_keys($order->tradeCostTotals);
+        if (array_diff(array_keys($tradeCosts), $components) !== []) {
+            throw new UnexpectedValueException('Trade costs contain an unsupported order component.');
+        }
+
+        $totals = $this->native->backtestAccumulateTradeCostTotals(
+            array_values($order->tradeCostTotals),
+            array_map(
+                static fn (string $component): float => $tradeCosts[$component] ?? 0.0,
+                $components,
+            ),
+        );
+
+        return array_combine($components, $totals);
     }
 
     private function availableCandleCapacity(
@@ -749,18 +876,18 @@ class SpecificPairBacktestProcess
         float $limitPrice,
     ): ?Pair {
         $isBuy = $signal === StrategySignal::Long;
-        $observation = $this->observedIntrabarPrice($candle, $isBuy ? 'ask' : 'bid');
-        $pointPrice = $observation->first()->getOrNull();
-        if ($pointPrice === null || ($isBuy ? $pointPrice > $limitPrice : $pointPrice < $limitPrice)) {
+        $observation = $this->native->observeBacktestIntrabarPrice($candle, $isBuy ? 'ask' : 'bid');
+        $referencePrice = $this->native->resolveBacktestLimitEntry(
+            $observation['price'],
+            $limitPrice,
+            $isBuy,
+            $candle->intrabar_phase === IntrabarPhase::Open->value,
+        );
+        if ($referencePrice === null) {
             return null;
         }
 
-        $isOpen = $candle->intrabar_phase === IntrabarPhase::Open->value;
-        $openIsBetter = $isOpen && ($isBuy ? $pointPrice <= $limitPrice : $pointPrice >= $limitPrice);
-        $referencePrice = $openIsBetter ? $pointPrice : $limitPrice;
-        $priceSource = $observation->second();
-
-        return Pair::of($referencePrice, $priceSource);
+        return Pair::of($referencePrice, $observation['source']);
     }
 
     /**
@@ -777,30 +904,28 @@ class SpecificPairBacktestProcess
             return [];
         }
 
-        $tradeQuantity = (float) Number::of($positionQuantity)->div($order->quantityMultiplier)->value();
-        $transactionValue = (float) Number::of($positionQuantity)
-            ->mul($price)
-            ->value();
         $components = $config->tradeCosts->components();
-        $chargePerOrder = [];
-        $applies = [];
-        foreach (['commission', 'exchange_fee', 'clearing_fee', 'regulatory_fee', 'transaction_tax'] as $name) {
-            $component = $components[$name];
-            $applies[$name] = $component->appliesTo === 'both' || $component->appliesTo === $side;
-            $isOrderCost = $component->method !== 'per_order'
-                || ! $order->orderCostAlreadyCharged($name, $side);
-            $chargePerOrder[$name] = $isOrderCost;
-        }
-        $costs = $this->tradeCostCalculator->transactions(
-            array_intersect_key($components, $applies),
-            $chargePerOrder,
-            $applies,
-            $tradeQuantity,
-            $transactionValue,
+        $names = ['commission', 'exchange_fee', 'clearing_fee', 'regulatory_fee', 'transaction_tax'];
+        $transactionComponents = array_map(
+            static fn (string $name) => $components[$name],
+            $names,
         );
-        foreach (['commission', 'exchange_fee', 'clearing_fee', 'regulatory_fee', 'transaction_tax'] as $name) {
-            $component = $components[$name];
-            if ($applies[$name] && $component->enabled && $component->method === 'per_order' && $chargePerOrder[$name]) {
+        $alreadyCharged = array_map(
+            static fn (string $name): bool => $order->orderCostAlreadyCharged($name, $side),
+            $names,
+        );
+        $result = $this->native->backtestTransactionCosts(
+            $transactionComponents,
+            $alreadyCharged,
+            $side,
+            $positionQuantity,
+            $order->quantityMultiplier,
+            $price,
+        );
+        $costs = [];
+        foreach ($names as $index => $name) {
+            $costs[$name] = $result['costs'][$index];
+            if ($result['newlyCharged'][$index]) {
                 $order->markOrderCostCharged($name, $side);
             }
         }
@@ -808,166 +933,93 @@ class SpecificPairBacktestProcess
         return $costs;
     }
 
-    /** @param array<string, float> $costs */
-    private function sumCosts(array $costs): Number
-    {
-        return array_reduce(
-            $costs,
-            static fn (Number $total, float $cost): Number => $total->add($cost),
-            Number::of(0),
-        );
-    }
-
-    private function updateClosestToStopLoss(BacktestOrderHistoryEntry $order, MarketPrice $candle): void
+    private function updateOrderPriceObservations(BacktestOrderHistoryEntry $order, MarketPrice $candle): void
     {
         $isLong = $order->signal === StrategySignal::Long->value;
-        $observation = $this->observedIntrabarPrice($candle, $isLong ? 'bid' : 'ask');
-        $value = $observation->first()->getOrNull();
-        if ($value === null) {
-            return;
+        $observation = $this->native->observeBacktestIntrabarPrice($candle, $isLong ? 'bid' : 'ask');
+        $value = $observation['price'];
+        $previousAdverse = $order->adverseExtreme->getOrNull();
+        $previousFavorable = $order->favorableExtreme->getOrNull();
+        $previousStopLoss = $order->closestToStopLoss->getOrNull();
+        $previousTakeProfit = $order->closestToTakeProfit->getOrNull();
+        $updates = $this->native->backtestUpdateExcursionExtremes(
+            $isLong,
+            $this->nativeNumber($candle->bid_low),
+            $this->nativeNumber($candle->bid_high),
+            $this->nativeNumber($candle->ask_low),
+            $this->nativeNumber($candle->ask_high),
+            $this->nativeNumber($candle->low),
+            $this->nativeNumber($candle->high),
+            $previousAdverse?->price,
+            $previousFavorable?->price,
+            $value,
+            $order->stopLoss,
+            $order->takeProfit,
+            $previousStopLoss === null ? null : $previousStopLoss->distance->getOrElse(0.0),
+            $previousTakeProfit === null ? null : $previousTakeProfit->distance->getOrElse(0.0),
+        );
+        $timestamp = null;
+        $getTimestamp = function () use (&$timestamp, $candle): StressTestTimestamp {
+            return $timestamp ??= StressTestTimestamp::fromPersistedValue(
+                $candle->price_date->format('Y-m-d H:i:s'),
+                'backtest observation date',
+            )->getOrElseThrow(new LogicException('A valid candle timestamp was expected.'));
+        };
+
+        if ($updates['adverse'] !== null) {
+            $priceSource = StressTestPriceSource::tryFrom($updates['adverse']['source']);
+            if ($priceSource === null) {
+                throw new UnexpectedValueException('Unsupported adverse-excursion price source.');
+            }
+            $order->adverseExtreme = Option::some(new BacktestPriceObservation(
+                $updates['adverse']['price'],
+                $getTimestamp(),
+                $priceSource,
+                Option::none(),
+            ));
+        }
+        if ($updates['favorable'] !== null) {
+            $priceSource = StressTestPriceSource::tryFrom($updates['favorable']['source']);
+            if ($priceSource === null) {
+                throw new UnexpectedValueException('Unsupported favorable-excursion price source.');
+            }
+            $order->favorableExtreme = Option::some(new BacktestPriceObservation(
+                $updates['favorable']['price'],
+                $getTimestamp(),
+                $priceSource,
+                Option::none(),
+            ));
         }
 
-        $distance = round(abs($value - $order->stopLoss), 6);
-        $previous = $order->closestToStopLoss->getOrNull();
-        if ($previous === null || $distance < $previous->distance->getOrElse(0.0)) {
-            $priceSource = StressTestPriceSource::tryFrom($observation->second());
+        if ($updates['stopLoss'] !== null && $value !== null) {
+            $priceSource = StressTestPriceSource::tryFrom($observation['source']);
             if ($priceSource === null) {
-                throw new UnexpectedValueException('Unsupported intrabar stop observation source.');
+                throw new UnexpectedValueException('Unsupported intrabar price observation source.');
             }
             $order->closestToStopLoss = Option::some(new BacktestPriceObservation(
                 $value,
-                StressTestTimestamp::fromPersistedValue(
-                    $candle->price_date->format('Y-m-d H:i:s'),
-                    'backtest observation date',
-                )->getOrElseThrow(new LogicException('A valid candle timestamp was expected.')),
+                $getTimestamp(),
                 $priceSource,
-                Option::some($distance),
+                Option::some($updates['stopLoss']),
             ));
         }
-    }
-
-    private function updateClosestToTakeProfit(BacktestOrderHistoryEntry $order, MarketPrice $candle): void
-    {
-        $isLong = $order->signal === StrategySignal::Long->value;
-        $observation = $this->observedIntrabarPrice($candle, $isLong ? 'bid' : 'ask');
-        $value = $observation->first()->getOrNull();
-        if ($value === null) {
-            return;
-        }
-
-        $distance = round(abs($value - $order->takeProfit), 6);
-        $previous = $order->closestToTakeProfit->getOrNull();
-        if ($previous === null || $distance < $previous->distance->getOrElse(0.0)) {
-            $priceSource = StressTestPriceSource::tryFrom($observation->second());
+        if ($updates['takeProfit'] !== null && $value !== null) {
+            $priceSource = StressTestPriceSource::tryFrom($observation['source']);
             if ($priceSource === null) {
-                throw new UnexpectedValueException('Unsupported intrabar take-profit observation source.');
+                throw new UnexpectedValueException('Unsupported intrabar price observation source.');
             }
             $order->closestToTakeProfit = Option::some(new BacktestPriceObservation(
                 $value,
-                StressTestTimestamp::fromPersistedValue(
-                    $candle->price_date->format('Y-m-d H:i:s'),
-                    'backtest observation date',
-                )->getOrElseThrow(new LogicException('A valid candle timestamp was expected.')),
+                $getTimestamp(),
                 $priceSource,
-                Option::some($distance),
+                Option::some($updates['takeProfit']),
             ));
         }
     }
 
-    private function updateExcursionExtremes(BacktestOrderHistoryEntry $order, MarketPrice $candle): void
+    private function nativeNumber(mixed $value): float
     {
-        $isLong = $order->signal === StrategySignal::Long->value;
-        $adverseQuote = $isLong ? $candle->bid_low : $candle->ask_high;
-        $favorableQuote = $isLong ? $candle->bid_high : $candle->ask_low;
-        $adverseFallback = $isLong ? $candle->low : $candle->high;
-        $favorableFallback = $isLong ? $candle->high : $candle->low;
-        $adverse = is_numeric($adverseQuote) ? $adverseQuote : $adverseFallback;
-        $favorable = is_numeric($favorableQuote) ? $favorableQuote : $favorableFallback;
-        if (! is_numeric($adverse) || ! is_numeric($favorable)) {
-            return;
-        }
-
-        $adverse = (float) $adverse;
-        $favorable = (float) $favorable;
-        $timestamp = $candle->price_date->format('Y-m-d H:i:s');
-        $adverseSource = is_numeric($adverseQuote)
-            ? ($isLong ? 'bid_low' : 'ask_high')
-            : ($isLong ? 'low' : 'high');
-        $favorableSource = is_numeric($favorableQuote)
-            ? ($isLong ? 'bid_high' : 'ask_low')
-            : ($isLong ? 'high' : 'low');
-        $previousAdverse = $order->adverseExtreme->getOrNull();
-        $isMoreAdverse = $previousAdverse === null || ($isLong
-            ? $adverse < $previousAdverse->price
-            : $adverse > $previousAdverse->price);
-        if ($isMoreAdverse) {
-            $priceSource = StressTestPriceSource::tryFrom($adverseSource);
-            if ($priceSource === null) {
-                throw new UnexpectedValueException("Unsupported backtest price source: {$adverseSource}.");
-            }
-            $order->adverseExtreme = Option::some(new BacktestPriceObservation(
-                $adverse,
-                StressTestTimestamp::fromPersistedValue($timestamp, 'backtest observation date')
-                    ->getOrElseThrow(new LogicException('A valid candle timestamp was expected.')),
-                $priceSource,
-                Option::none(),
-            ));
-        }
-
-        $previousFavorable = $order->favorableExtreme->getOrNull();
-        $isMoreFavorable = $previousFavorable === null || ($isLong
-            ? $favorable > $previousFavorable->price
-            : $favorable < $previousFavorable->price);
-        if ($isMoreFavorable) {
-            $priceSource = StressTestPriceSource::tryFrom($favorableSource);
-            if ($priceSource === null) {
-                throw new UnexpectedValueException("Unsupported backtest price source: {$favorableSource}.");
-            }
-            $order->favorableExtreme = Option::some(new BacktestPriceObservation(
-                $favorable,
-                StressTestTimestamp::fromPersistedValue($timestamp, 'backtest observation date')
-                    ->getOrElseThrow(new LogicException('A valid candle timestamp was expected.')),
-                $priceSource,
-                Option::none(),
-            ));
-        }
-    }
-
-    private function getPriceExitReason(BacktestOrderHistoryEntry $order, MarketPrice $candle): ?string
-    {
-        return $this->native->resolveBacktestExit(
-            $candle,
-            StrategySignal::from($order->signal),
-            $order->stopLoss,
-            $order->takeProfit,
-        )['reason'];
-    }
-
-    /**
-     * @return Pair<Option<float>, string>
-     */
-    private function closePrice(BacktestOrderHistoryEntry $order, MarketPrice $candle, string $reason): Pair
-    {
-        $resolution = $this->native->resolveBacktestExit(
-            $candle,
-            StrategySignal::from($order->signal),
-            $order->stopLoss,
-            $order->takeProfit,
-            $reason,
-        );
-
-        return Pair::of(Option::from($resolution['price']), $resolution['priceSource'] ?? $reason);
-    }
-
-    /**
-     * @return Pair<Option<float>, string>
-     */
-    private function marketOpenPrice(BacktestOrderHistoryEntry $order, MarketPrice $candle): Pair
-    {
-        $isLong = $order->signal === StrategySignal::Long->value;
-        $observation = $this->observedIntrabarPrice($candle, $isLong ? 'bid' : 'ask');
-
-        return Pair::of($observation->first(), $observation->second());
+        return is_numeric($value) && is_finite((float) $value) ? (float) $value : NAN;
     }
 
     private function applySlippage(
@@ -1001,40 +1053,13 @@ class SpecificPairBacktestProcess
     private function entryPrice(MarketPrice $candle, StrategySignal $signal): Pair
     {
         $quoteSide = $signal === StrategySignal::Long ? 'ask' : 'bid';
-        $observation = $this->observedIntrabarPrice($candle, $quoteSide);
-        $price = $observation->first()->getOrNull();
+        $observation = $this->native->observeBacktestIntrabarPrice($candle, $quoteSide);
+        $price = $observation['price'];
         if ($price === null) {
             throw new UnexpectedValueException("Cannot open an order because the intrabar point has no usable {$quoteSide} or midpoint price.");
         }
 
-        return Pair::of($price, $observation->second());
-    }
-
-    /** @return Pair<Option<float>, string> */
-    private function observedIntrabarPrice(MarketPrice $candle, string $quoteSide): Pair
-    {
-        $suffix = match ($candle->intrabar_phase ?? null) {
-            'open' => 'open',
-            'low' => 'low',
-            'mid_low' => 'mid_low',
-            'midpoint' => 'midpoint',
-            'mid_high' => 'mid_high',
-            'high' => 'high',
-            'close' => 'close',
-            default => 'close',
-        };
-        $quoteField = $quoteSide.'_'.$suffix;
-        $quote = $candle->{$quoteField};
-        if (is_numeric($quote) && is_finite((float) $quote)) {
-            return Pair::of(Option::some((float) $quote), $quoteField);
-        }
-
-        $generic = $candle->{$suffix};
-
-        return Pair::of(
-            is_numeric($generic) && is_finite((float) $generic) ? Option::some((float) $generic) : Option::none(),
-            $suffix,
-        );
+        return Pair::of($price, $observation['source']);
     }
 
     private function isActive(MarketPrice $candle, SpecificPairTestConfig $config): bool

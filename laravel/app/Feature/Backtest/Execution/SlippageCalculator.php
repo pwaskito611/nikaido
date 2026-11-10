@@ -80,25 +80,24 @@ final class SlippageCalculator
 
     private function randomSlippage(): float
     {
+        $uniformFirst = 0.0;
+        $uniformSecond = 0.0;
         if ($this->config->distribution === SlippageDistribution::Uniform) {
-            return $this->config->minimumSlippage
-                + $this->uniformUnit() * ($this->config->maximumSlippage - $this->config->minimumSlippage);
+            $uniformFirst = $this->uniformUnit();
+        } elseif ($this->config->standardDeviation > 0) {
+            $uniformFirst = $this->uniformUnit();
+            $uniformSecond = $this->uniformUnit();
         }
 
-        if ($this->config->standardDeviation === 0) {
-            return $this->config->mean;
-        }
-
-        $first = max($this->uniformUnit(), 1 / self::RANDOM_RESOLUTION);
-        $second = $this->uniformUnit();
-        $standardNormal = sqrt(-2 * log($first)) * cos(2 * M_PI * $second);
-        $sample = $this->config->mean + $this->config->standardDeviation * $standardNormal;
-
-        if (! is_finite($sample)) {
-            throw new UnexpectedValueException('Random slippage calculation produced a non-finite value.');
-        }
-
-        return min($this->config->maximumSlippage, max($this->config->minimumSlippage, $sample));
+        return ($this->native ?? new NativeKernel)->backtestSampleRandomSlippagePips(
+            $this->config->minimumSlippage,
+            $this->config->maximumSlippage,
+            $this->config->mean,
+            $this->config->standardDeviation,
+            $this->config->distribution === SlippageDistribution::Uniform ? 0 : 1,
+            $uniformFirst,
+            $uniformSecond,
+        );
     }
 
     private function uniformUnit(): float

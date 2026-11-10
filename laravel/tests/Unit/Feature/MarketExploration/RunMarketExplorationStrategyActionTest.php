@@ -13,6 +13,7 @@ use App\Feature\Backtest\Data\SpecificPairBacktestResult;
 use App\Feature\MarketExploration\Action\RunMarketExplorationStrategyAction;
 use App\Feature\MarketPairs\Model\MarketPair;
 use App\Feature\MarketPairs\Repository\MarketPairRepository;
+use App\Platform\Native\NativeKernel;
 use Exact\Collection\Vec;
 use Mockery;
 use Tests\TestCase;
@@ -75,6 +76,7 @@ class RunMarketExplorationStrategyActionTest extends TestCase
         ?float $closePrice,
         bool $fillEntry = true,
     ): BacktestOrderHistoryEntry {
+        $native = new NativeKernel;
         $order = new BacktestOrderHistoryEntry(
             id: $id,
             signal: $signal,
@@ -94,10 +96,41 @@ class RunMarketExplorationStrategyActionTest extends TestCase
         );
 
         if ($fillEntry) {
-            $order->recordEntryFill(1.0, 100.0, '2026-10-10 10:00:00', 'market');
+            $accounting = $native->backtestRecordEntryFill(
+                $order->entryPrice,
+                $order->positionSize,
+                $order->remainingPositionSize,
+                $order->remainingEntryQuantity,
+                1.0,
+                100.0,
+                $order->stopLoss,
+                $order->pnlMultiplier,
+            );
+            $order->recordEntryFill(1.0, 100.0, '2026-10-10 10:00:00', 'market', $accounting);
         }
         if ($closePrice !== null) {
-            $order->recordExitFill(1.0, $closePrice, '2026-10-10 11:00:00', 'market', 'close');
+            $accounting = $native->backtestRecordExitFill(
+                $order->entryPrice,
+                $closePrice,
+                1.0,
+                $order->pnlMultiplier,
+                $signal === 'long',
+                $order->remainingPositionSize,
+                $order->closedPositionSize,
+                $order->closePrice,
+                $order->realizedProfitLoss,
+                $order->grossRealizedProfitLoss,
+                [],
+            );
+            $order->recordExitFill(
+                $closePrice,
+                '2026-10-10 11:00:00',
+                'market',
+                'close',
+                [],
+                $accounting,
+                $order->tradeCostTotals,
+            );
         }
 
         return $order;

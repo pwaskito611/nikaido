@@ -73,7 +73,7 @@ class NativeEngine
                 [$engine, 'evaluation', '--key', $executionKey, '--config', $path],
                 base_path(),
             );
-            $process->setTimeout(300);
+            $process->setTimeout(null);
             try {
                 $exitCode = $process->run();
             } catch (ProcessStartFailedException|ProcessTimedOutException $exception) {

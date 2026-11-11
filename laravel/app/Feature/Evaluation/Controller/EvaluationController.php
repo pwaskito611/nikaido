@@ -20,6 +20,8 @@ class EvaluationController
         LoadMarketTypePairEvaluationAction $loadEvaluation,
         PrepareBacktestEvaluationPageAction $preparePage,
     ): View {
+        set_time_limit(0);
+
         $options = $request->toAnalysisOptions();
         $evaluation = $loadEvaluation->execute(
             $marketTypeBacktestRun,
@@ -76,6 +78,8 @@ class EvaluationController
         BacktestResultsRequest $request,
         PrepareBacktestEvaluationPageAction $preparePage,
     ): View|RedirectResponse {
+        set_time_limit(0);
+
         $result = $request->session()->get('backtestResult');
         if (! is_array($result)) {
             return redirect()->route('workbench.tests.create')

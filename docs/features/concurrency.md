@@ -12,6 +12,14 @@ may run concurrently; each individual pair simulation still walks its own
 candles sequentially. Nikaido does not parallelize candles within one pair or
 run a single strategy instance concurrently across instruments.
 
+Evaluation result requests (session, persisted pair, and persisted overall)
+also disable PHP's execution time limit. The Laravel native-engine adapter
+does not impose a process timeout on evaluation CLI calls, so large Monte Carlo,
+stress, cluster, and result-page workloads can finish without PHP or Symfony
+Process terminating them based on elapsed time. Web-server, reverse-proxy,
+client, database, and operating-system limits remain external and must be
+configured separately if they should also permit arbitrarily long requests.
+
 The market-type initiator refuses the `sync` queue driver. The configured
 queue must be asynchronous and a worker must be available. The default
 development startup starts a worker; see [Installation](../getting-started/installation.md)

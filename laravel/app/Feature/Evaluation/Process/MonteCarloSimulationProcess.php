@@ -48,9 +48,6 @@ class MonteCarloSimulationProcess
         }
 
         $tradesPerSimulation = $config->tradesPerSimulation ?? $historicalTrades->count();
-        if ($config->simulationCount * $tradesPerSimulation > MonteCarloSimulationConfig::MAX_SIMULATED_TRADES) {
-            throw new InvalidArgumentException('The requested simulation workload exceeds the supported limit.');
-        }
 
         $trades = [];
         foreach ($historicalTrades as $trade) {

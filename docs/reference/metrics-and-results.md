@@ -9,18 +9,10 @@ The request and persistence paths that produce these structures are shown in
 
 ## In-memory result
 
-The simulation returns a `SpecificPairBacktestResult` with:
-
-| Property | PHP type | Meaning |
-|---|---|---|
-| `decisions` | `Vec<BacktestDecision>` | One strategy/execution decision record for each processed candle. |
-| `orders` | `Vec<BacktestOrderHistoryEntry>` | Position-level order history, including partial fills. |
-| `initialCapital`, `endingCapital` | `float` | Starting and ending realized capital values. |
-| `quantityUnit` | `string` | Unit used for strategy quantities. |
-| `unitsPerLot`, `quantityMultiplier` | `float` | Pair sizing metadata. |
-| `executionConfiguration` | `BacktestExecutionConfiguration` | Slippage, partial-fill, and trade-cost settings. |
-
-The classes are internal typed data, not a separate public HTTP schema.
+The native engine returns a JSON result object containing the decision list,
+order history, capital values, pair-sizing metadata, and execution settings.
+Laravel passes that result through as an array; it does not wrap it in a
+separate PHP result DTO. The HTTP response schema is documented below.
 
 ## Specific-pair JSON API
 
@@ -91,9 +83,10 @@ runs, the combined overall result can add pair and portfolio-allocation data;
 see [Shared capital](../features/shared-capital.md) and
 [Multi-pair backtesting](../features/multi-pair-backtesting.md).
 
-The Workbench evaluation page analyzes the persisted pair result(s) when the
-page is requested; stress and Monte Carlo outputs are optional analysis results
-rather than fields in the original single-pair API response. See
+The Workbench evaluation page analyzes either the session result or persisted
+pair result(s) through the native engine when the page is requested; stress and
+Monte Carlo outputs are optional analysis results rather than fields in the
+original single-pair API response. See
 [Robustness analysis](../features/robustness-analysis.md).
 
 ## Workbench analysis values

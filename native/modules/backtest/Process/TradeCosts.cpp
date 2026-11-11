@@ -9,8 +9,6 @@
 namespace nikaido::backtest {
 namespace {
 
-constexpr std::uint64_t max_items = 100'000'000;
-
 double percentage_cost(double value_basis, double rate) noexcept {
   if (rate > 1.0 &&
       value_basis > std::numeric_limits<double>::max() / rate) {
@@ -29,8 +27,8 @@ std::int32_t trade_costs(const double *rates, const std::int32_t *methods,
   if ((component_count > 0 &&
        (rates == nullptr || methods == nullptr || enabled == nullptr ||
         charge_order == nullptr || output_costs == nullptr)) ||
-      component_count > max_items || !std::isfinite(quantity) ||
-      quantity < 0.0 || !std::isfinite(value_basis) || value_basis < 0.0) {
+      !std::isfinite(quantity) || quantity < 0.0 ||
+      !std::isfinite(value_basis) || value_basis < 0.0) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }
 
@@ -65,13 +63,12 @@ std::int32_t backtest_transaction_costs(
     double execution_price,
     double *output_costs, std::int32_t *output_applies,
     std::int32_t *output_newly_charged) noexcept {
-  constexpr std::uint64_t max_components = 1024;
   if ((component_count > 0 &&
        (rates == nullptr || methods == nullptr || enabled == nullptr ||
         applies_to == nullptr || already_charged == nullptr ||
         output_costs == nullptr || output_applies == nullptr ||
         output_newly_charged == nullptr)) ||
-      component_count > max_components || (side != 0 && side != 1) ||
+      (side != 0 && side != 1) ||
       !std::isfinite(position_quantity) || position_quantity < 0.0 ||
       !std::isfinite(quantity_multiplier) || quantity_multiplier <= 0.0 ||
       !std::isfinite(execution_price) || execution_price < 0.0) {

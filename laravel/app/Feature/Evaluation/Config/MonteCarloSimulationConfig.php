@@ -8,8 +8,6 @@ use InvalidArgumentException;
 
 class MonteCarloSimulationConfig
 {
-    public const MAX_SIMULATED_TRADES = 10000000;
-
     public const METHOD_SHUFFLE = 'shuffle';
 
     public const METHOD_BOOTSTRAP = 'bootstrap';
@@ -27,12 +25,12 @@ class MonteCarloSimulationConfig
         public readonly string $riskModel = self::RISK_MODEL_FIXED_MONETARY_PL,
         public readonly float $drawdownThreshold = 20.0,
     ) {
-        if ($simulationCount < 1 || $simulationCount > 10000) {
-            throw new InvalidArgumentException('Simulation count must be between 1 and 10,000.');
+        if ($simulationCount < 1) {
+            throw new InvalidArgumentException('Simulation count must be positive.');
         }
 
-        if ($tradesPerSimulation !== null && ($tradesPerSimulation < 1 || $tradesPerSimulation > 10000)) {
-            throw new InvalidArgumentException('Trades per simulation must be between 1 and 10,000.');
+        if ($tradesPerSimulation !== null && $tradesPerSimulation < 1) {
+            throw new InvalidArgumentException('Trades per simulation must be positive.');
         }
 
         if (! in_array($method, [self::METHOD_SHUFFLE, self::METHOD_BOOTSTRAP], true)) {

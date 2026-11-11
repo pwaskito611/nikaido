@@ -37,7 +37,6 @@ state.
   ├── third-party/
   ├── modules/
   │   ├── backtest/{Data,Domain,Process,tests}/
-  │   ├── events-runner/{Data,Process,tests}/
   │   └── evaluation/{Data,Process,tests}/
   ```
 

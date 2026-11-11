@@ -124,12 +124,6 @@ void shared_capital_scales_order_fills_costs_and_final_capital() {
     sampled_count += bin.count;
   }
   assert(sampled_count == 1);
-  assert(nikaido::evaluation::monte_carlo_from_persisted_overall_result(
-             results, config, "Forex", 10'000, 10'000,
-             trades_per_simulation, NKB_MONTE_CARLO_BOOTSTRAP,
-             NKB_MONTE_CARLO_FIXED_PL, 100.0, 20.0, 7, simulations, summary,
-             final_equity_histogram, drawdown_histogram) ==
-         NKB_STATUS_EVALUATION_WORKLOAD_LIMIT_EXCEEDED);
 }
 
 void separate_capital_preserves_pair_accounts_and_ordering() {
@@ -280,6 +274,27 @@ void unsupported_overall_modes_remain_validation_errors() {
   assert(rejected_capital_mode);
 }
 
+void stress_aggregation_skips_decisions_and_performance_metrics() {
+  const auto evaluation =
+      nikaido::evaluation::combine_persisted_overall_evaluation_value(
+          R"json({"pair_runs":[{"id":1,"pair_name":"EUR/USD","result":{
+            "initial_capital":100,"ending_capital":100,
+            "results":[{"candle":{"price_date":"2026-10-10 10:00:00"}}],
+            "order_history":[]}}]})json",
+          R"json({"initial_capital":100,"capital_mode":"separate",
+            "timeframe_name":"1h","from":"2026-10-10 00:00:00",
+            "to":"2026-10-12 23:59:59"})json",
+          "Forex", false, false);
+  const auto *result = member(evaluation, "result");
+  assert(result != nullptr);
+  const auto *decisions = member(*result, "results");
+  assert(decisions != nullptr && decisions->is_array());
+  assert(decisions->get<iguana::jarray>().empty());
+  const auto *metrics = member(evaluation, "performance_metrics");
+  assert(metrics != nullptr && metrics->is_object());
+  assert(std::get<iguana::jobject>(*metrics).empty());
+}
+
 } // namespace
 
 int main() {
@@ -287,4 +302,5 @@ int main() {
   separate_capital_preserves_pair_accounts_and_ordering();
   shared_capital_applies_cash_flows_and_drops_flows_for_rejected_entries();
   unsupported_overall_modes_remain_validation_errors();
+  stress_aggregation_skips_decisions_and_performance_metrics();
 }

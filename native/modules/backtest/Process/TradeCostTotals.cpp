@@ -40,9 +40,8 @@ std::int32_t accumulate_trade_cost_totals(const double *current_totals,
                                           const double *costs,
                                           std::uint64_t cost_count,
                                           double *output_totals) noexcept {
-  constexpr std::uint64_t max_costs = 1024;
   if (cost_count == 0 || current_totals == nullptr || costs == nullptr ||
-      output_totals == nullptr || cost_count > max_costs) {
+      output_totals == nullptr) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }
 

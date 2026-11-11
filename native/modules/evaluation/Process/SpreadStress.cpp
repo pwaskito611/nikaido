@@ -1,4 +1,5 @@
 #include "SpreadStress.hpp"
+#include "shared/json/SimdJsonParser.hpp"
 
 #include <iguana/json_reader.hpp>
 
@@ -662,7 +663,7 @@ std::int32_t calculate_persisted_spread_stress(
     return NKB_STATUS_INVALID_ARGUMENT;
   }
   Value envelope;
-  iguana::parse(envelope, persisted_results_json);
+  envelope = nikaido::json::parse_persisted_json(persisted_results_json);
   if (!envelope.is_object()) {
     return NKB_STATUS_INVALID_VALUE;
   }
@@ -685,7 +686,8 @@ std::int32_t calculate_persisted_spread_stress(
     if (result == nullptr || !result->is_object()) {
       return NKB_STATUS_INVALID_VALUE;
     }
-    process_result(*result, {}, addition_pips, synthetic_spread, totals);
+    process_result(*result, optional_text(*result, "pair"), addition_pips,
+                   synthetic_spread, totals);
   }
   if (totals.trades_with_observed_spread == 0 && !synthetic_spread) {
     return NKB_STATUS_NO_OBSERVED_SPREAD;

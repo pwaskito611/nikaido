@@ -47,14 +47,15 @@ calculate_persisted_spread_stress_action(const NkbApiRequest &request,
   const repository::EvaluationResultRepository result_repository(database);
   std::string persisted_results;
   try {
-    persisted_results = result_repository.load(input.run_id, input.pair_run_id);
+    persisted_results = result_repository.load(
+        input.run_id, input.pair_run_id, input.pair_run_id != 0);
   } catch (const repository::NoEvaluationResults &) {
     return NKB_STATUS_NO_EVALUATION_RESULTS;
   }
   if (input.pair_run_id == 0) {
     persisted_results = combine_persisted_overall_evaluation(
         std::move(persisted_results), input.configuration_json,
-        input.market_type_name);
+        input.market_type_name, false);
   }
 
   std::string json;
@@ -66,8 +67,7 @@ calculate_persisted_spread_stress_action(const NkbApiRequest &request,
   }
   response.output_size = static_cast<std::uint64_t>(json.size());
   if (output.json_capacity <= response.output_size) {
-    response.output_size = 0;
-    return NKB_STATUS_EVALUATION_WORKLOAD_LIMIT_EXCEEDED;
+    return NKB_STATUS_OVERFLOW;
   }
   std::memcpy(output.json, json.data(), json.size());
   output.json[json.size()] = '\0';

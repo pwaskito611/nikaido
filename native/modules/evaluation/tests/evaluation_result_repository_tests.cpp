@@ -31,10 +31,19 @@ void create_fixture(ormpp::dbng<ormpp::sqlite> &database) {
       "(1, 'completed'), (2, 'running'), (3, 'completed')");
   execute(database,
           "INSERT INTO market_type_backtest_pair_run VALUES "
-          "(1, 1, 'EUR/USD', 'succeeded', '{\"initial_capital\":1000,\"order_history\":[{\"close_date\":\"2026-10-12 10:01:00.000000\",\"profit_loss\":100,\"portfolio_entry_rejected\":false,\"capital_after_close\":1100,\"exit_fills\":[]},{\"close_date\":\"2026-10-12 10:02:00.000000\",\"profit_loss\":-50,\"portfolio_entry_rejected\":false,\"capital_after_close\":1050,\"exit_fills\":[]}]}'), "
+              "(1, 1, 'EUR/USD', 'succeeded', '{\"initial_capital\":1000,\"order_history\":[{\"close_date\":\"2026-10-12 10:01:00.000000\",\"profit_loss\":100,\"portfolio_entry_rejected\":false,\"capital_after_close\":1100,\"exit_fills\":[]},{\"close_date\":\"2026-10-12 10:02:00.000000\",\"profit_loss\":-50,\"portfolio_entry_rejected\":false,\"capital_after_close\":1050,\"exit_fills\":[]}],\"results\":[{\"candle\":{\"price_date\":\"2026-10-12 10:00:00\"}}]}'), "
           "(2, 1, 'GBP/USD', 'succeeded', '{\"initial_capital\":2000}'), "
           "(3, 1, 'AUD/USD', 'failed', NULL), "
           "(4, 2, 'NZD/USD', 'succeeded', '{\"initial_capital\":3000}')");
+
+  const std::string large_result =
+      "{\"payload\":\"" + std::string(16U * 1024U * 1024U, 'x') + "\"}";
+  execute(database,
+          "INSERT INTO market_type_backtest_run VALUES (4, 'completed')");
+  execute(database,
+          "INSERT INTO market_type_backtest_pair_run VALUES (2000, 4, "
+          "'EUR/USD', 'succeeded', '" +
+              large_result + "')");
 
   std::string large_run_insert =
       "INSERT INTO market_type_backtest_pair_run VALUES ";
@@ -62,6 +71,12 @@ int main() {
   assert(all_results.find("\"pair_name\":\"EUR/USD\"") != std::string::npos);
   assert(all_results.find("\"pair_name\":\"GBP/USD\"") != std::string::npos);
   assert(all_results.find("\"pair_runs\":[") != std::string::npos);
+  assert(all_results.find("\"results\":[") != std::string::npos);
+
+  const auto compact_overall_results = repository.load(1, 0, false);
+  assert(compact_overall_results.find("\"results\"") == std::string::npos);
+  assert(compact_overall_results.find("\"order_history\"") !=
+         std::string::npos);
 
   const auto large_results = repository.load(3);
   std::size_t pair_result_count = 0;
@@ -75,16 +90,18 @@ int main() {
   assert(large_results.find("\"id\":100,") != std::string::npos);
   assert(large_results.find("\"id\":1099,") != std::string::npos);
 
-  bool oversized_results_rejected = false;
+  const auto oversized_results = repository.load(4);
+  assert(oversized_results.size() > 16U * 1024U * 1024U);
+
+  const nikaido::evaluation::repository::EvaluationResultRepository bounded_repository(
+      database, 128);
+  bool oversized_overall_rejected = false;
   try {
-    const nikaido::evaluation::repository::EvaluationResultRepository limited(
-        database, 32);
-    (void)limited.load(1);
-  } catch (const nikaido::evaluation::repository::
-               EvaluationResultWorkloadLimitExceeded &) {
-    oversized_results_rejected = true;
+    (void)bounded_repository.load(3, 0, false);
+  } catch (const nikaido::evaluation::repository::EvaluationResultWorkloadLimitExceeded &) {
+    oversized_overall_rejected = true;
   }
-  assert(oversized_results_rejected);
+  assert(oversized_overall_rejected);
 
   const auto pair_result = repository.load(1, 2);
   assert(pair_result ==
@@ -92,6 +109,7 @@ int main() {
          "\"result\":{\"initial_capital\":2000}}]}");
 
   const auto persisted_pair_result = repository.load(1, 1);
+  assert(persisted_pair_result.find("\"results\":[") != std::string::npos);
   NkbEvaluationMetricsOutput metrics{};
   assert(nikaido::evaluation::calculate_persisted_pair_metrics(
              persisted_pair_result, metrics) == NKB_STATUS_OK);

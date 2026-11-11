@@ -55,7 +55,6 @@ nikaido/
 │   │   │   ├── Domain/
 │   │   │   ├── Process/
 │   │   │   └── tests/
-│   │   ├── events-runner/
 │   │   └── evaluation/
 │   ├── platform/
 │   │   └── ffi/

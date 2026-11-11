@@ -28,14 +28,14 @@
     @else
         <form class="form-panel test-form" method="POST" action="{{ route('workbench.tests.run') }}">
             @csrf
-            <div class="panel-top"><div><span class="eyebrow">TEST PARAMETERS</span><h2>Backtest setup</h2></div><span class="card-index">ENGINE / SINGLE OR PARALLEL</span></div>
+            <div class="panel-top"><div><span class="eyebrow">TEST PARAMETERS</span><h2>Backtest setup</h2></div><span class="card-index">ENGINE / SINGLE OR MULTI PAIR</span></div>
             <div class="form-section">
                 <span class="form-section-number">01</span><div class="form-section-body">
-                    <h3>Choose a test type</h3><p>Run a single market pair or all eligible pairs in one or all categories. Every run is saved and processed by the background queue.</p>
+                    <h3>Choose a test type</h3><p>Run one market pair or multiple eligible pairs from one or all categories. Every run is saved and processed by the background queue.</p>
                     <label class="field-label" for="test_type">Test type <span>*</span></label>
                     <select class="text-input" id="test_type" name="test_type" required>
-                        <option value="specific_pair" @selected(old('test_type', 'specific_pair') === 'specific_pair')>Specific pair test</option>
-                        <option value="market_type" @selected(old('test_type') === 'market_type')>Parallel category test</option>
+                        <option value="specific_pair" @selected(old('test_type', 'specific_pair') === 'specific_pair')>Single pair</option>
+                        <option value="market_type" @selected(old('test_type') === 'market_type')>Multi pair</option>
                     </select>
                     <div id="specific-pair-fields">
                         <label class="field-label" for="market_pair_id">Market pair <span>*</span></label>
@@ -66,7 +66,7 @@
                         </div>
                         <small class="field-hint">Only pairs with candles in the selected timeframe and date range will be scheduled.</small>
                         <label class="field-label pair-exclusion-heading">Exclude pairs <small>Optional</small></label>
-                        <small class="field-hint">Selected pairs will be excluded from this parallel test.</small>
+                        <small class="field-hint">Selected pairs will be excluded from this multi-pair test.</small>
                         <div class="pair-exclusion-options" id="pair-exclusion-options">
                             @foreach ($marketPairs as $marketPair)
                                 <label data-excluded-pair-option data-market-type-id="{{ $marketPair->market_type_id }}" hidden>

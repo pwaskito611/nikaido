@@ -30,14 +30,14 @@ class BacktestResultsRequestTest extends TestCase
         $this->assertSame(1, $request->selectedCluster(3));
     }
 
-    public function test_it_accepts_valid_lower_and_upper_query_boundaries(): void
+    public function test_it_accepts_monte_carlo_workloads_above_previous_caps(): void
     {
         $query = [
             'stress_x' => '0',
             'page' => '1',
             'monte_carlo' => '1',
-            'simulation_count' => '1',
-            'trades_per_simulation' => '10000',
+            'simulation_count' => '10001',
+            'trades_per_simulation' => '10001',
             'method' => 'shuffle',
             'mc_initial_capital' => '0.01',
             'random_seed' => '2147483647',
@@ -103,9 +103,7 @@ class BacktestResultsRequestTest extends TestCase
             'page must be a positive integer' => ['page', '0'],
             'page must be an integer' => ['page', '1.5'],
             'simulation count lower boundary' => ['simulation_count', '0'],
-            'simulation count upper boundary' => ['simulation_count', '10001'],
             'trades per simulation lower boundary' => ['trades_per_simulation', '0'],
-            'trades per simulation upper boundary' => ['trades_per_simulation', '10001'],
             'unsupported method' => ['method', 'invalid'],
             'initial capital must be positive' => ['mc_initial_capital', '0'],
             'random seed upper boundary' => ['random_seed', '2147483648'],

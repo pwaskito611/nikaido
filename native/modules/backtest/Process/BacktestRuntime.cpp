@@ -30,7 +30,6 @@
 namespace nikaido::backtest {
 namespace {
 
-constexpr std::uint64_t max_candles = 10'000'000;
 constexpr std::uint64_t event_count_per_candle = 7;
 constexpr std::size_t cost_component_count = 7;
 constexpr std::size_t transaction_component_count = 5;
@@ -734,14 +733,20 @@ std::int32_t run_backtest(
   if (config == nullptr || strategy_state == nullptr || output == nullptr ||
       (candle_count > 0 && (candles == nullptr || decisions == nullptr ||
                             orders == nullptr || fills == nullptr)) ||
-      (cash_flow_count > 0 && cash_flows == nullptr) ||
-      candle_count > max_candles ||
-      candle_count >
-          std::numeric_limits<uint64_t>::max() / event_count_per_candle ||
-      cash_flow_count > 1'000'000) {
+      (cash_flow_count > 0 && cash_flows == nullptr)) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }
+  if (candle_count >
+          std::numeric_limits<std::uint64_t>::max() / event_count_per_candle ||
+      candle_count > std::numeric_limits<std::size_t>::max() ||
+      cash_flow_count > std::numeric_limits<std::size_t>::max()) {
+    return NKB_STATUS_OVERFLOW;
+  }
   const auto event_capacity = candle_count * event_count_per_candle;
+  if (config->partial_fill_enabled != 0 &&
+      event_capacity > std::numeric_limits<std::uint64_t>::max() / 2) {
+    return NKB_STATUS_OVERFLOW;
+  }
   const auto fill_capacity_required =
       config->partial_fill_enabled != 0 ? event_capacity * 2 : candle_count * 2;
   if (decision_capacity < event_capacity || order_capacity < candle_count ||

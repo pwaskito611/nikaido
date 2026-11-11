@@ -1,4 +1,5 @@
 #include "PerformanceMetrics.hpp"
+#include "shared/json/SimdJsonParser.hpp"
 
 #include <iguana/json_reader.hpp>
 
@@ -14,8 +15,6 @@
 
 namespace nikaido::evaluation {
 namespace {
-
-constexpr std::uint64_t max_items = 100'000'000;
 
 bool finite(double value) noexcept { return std::isfinite(value); }
 
@@ -125,7 +124,6 @@ std::int32_t calculate_performance_metrics(
   output = {};
   if ((input.trade_count != 0 && input.trades == nullptr) ||
       (input.movement_count != 0 && input.movements == nullptr) ||
-      input.trade_count > max_items || input.movement_count > max_items ||
       !finite(input.initial_capital) || input.initial_capital <= 0.0) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }
@@ -245,10 +243,6 @@ std::int32_t calculate_persisted_pair_metrics_from_envelope(
     return NKB_STATUS_INVALID_VALUE;
   }
   const auto orders = std::get<iguana::jarray>(*orders_value);
-  if (orders.size() > max_items) {
-    return NKB_STATUS_OVERFLOW;
-  }
-
   std::vector<NkbEvaluationMetricsTrade> trades;
   std::vector<NkbEvaluationMetricsMovement> movements;
   trades.reserve(orders.size());
@@ -317,7 +311,7 @@ std::int32_t calculate_persisted_pair_metrics(
     return NKB_STATUS_INVALID_VALUE;
   }
   iguana::jvalue envelope;
-  iguana::parse(envelope, results_json);
+  envelope = nikaido::json::parse_persisted_json(results_json);
   return calculate_persisted_pair_metrics_from_envelope(envelope, output);
 }
 

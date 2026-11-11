@@ -10,8 +10,6 @@
 namespace nikaido::backtest {
 namespace {
 
-constexpr std::uint64_t max_items = 100'000'000;
-
 bool finite(double value) noexcept { return std::isfinite(value); }
 
 double ohlc_price(const NkbCandle &candle, int field) noexcept {
@@ -135,10 +133,13 @@ std::int32_t build_intrabar(const NkbCandle *candles,
                             std::uint64_t candle_count,
                             NkbIntrabarPoint *output,
                             std::uint64_t output_capacity) noexcept {
-  if ((candle_count > 0 && (candles == nullptr || output == nullptr)) ||
-      candle_count > max_items ||
-      candle_count > std::numeric_limits<std::uint64_t>::max() / 7 ||
-      output_capacity < candle_count * 7) {
+  if (candle_count > 0 && (candles == nullptr || output == nullptr)) {
+    return NKB_STATUS_INVALID_ARGUMENT;
+  }
+  if (candle_count > std::numeric_limits<std::uint64_t>::max() / 7) {
+    return NKB_STATUS_OVERFLOW;
+  }
+  if (output_capacity < candle_count * 7) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }
 

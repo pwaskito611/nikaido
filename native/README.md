@@ -16,7 +16,6 @@ native/
 │   └── numerical/
 ├── modules/
 │   ├── backtest/{Action,Data,Domain,Process,tests}/
-│   ├── events-runner/{Data,Process,tests}/
 │   └── evaluation/{Action,Data,Process,tests}/
 └── third-party/
 ```
@@ -40,11 +39,10 @@ fixed-point money.
 Per-component trade-cost totals are accumulated in the same fixed-point
 representation. Order state, fill orchestration, capital, cash-flow history,
 cost totals, and the complete event loop are owned by the one-shot backtest
-runtime.
-`modules/events-runner/` remains a focused reusable strategy-event process;
-the backtest runtime invokes the built-in strategy directly while maintaining
-its order lifecycle. `modules/evaluation/` currently owns the native Monte
-Carlo calculation; broader evaluation workflows remain in Laravel.
+runtime. `modules/evaluation/` owns persisted-result evaluation, Monte Carlo,
+performance metrics, and stress calculations. Persisted result JSON is parsed
+with pinned simdjson; transformations that need mutable JSON continue using
+the existing evaluation value model.
 
 `api/` owns the thin versioned request envelope and module dispatcher.
 `modules/<feature>/Action/` provides module entry points; Actions orchestrate
@@ -91,6 +89,8 @@ php artisan nikaido:setup
 file when applicable, generates an application key if missing, builds and tests
 the native engine using at most two parallel compile jobs, then runs Laravel
 migrations with `--force`.
+
+CMake fetches simdjson v3.12.3 for parsing persisted evaluation-result JSON.
 
 The build writes `native/output/nikaido-engine`,
 `native/output/libnikaido_backtest_engine.so`, and

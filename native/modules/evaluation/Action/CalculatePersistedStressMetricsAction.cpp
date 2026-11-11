@@ -42,13 +42,21 @@ calculate_persisted_stress_metrics_action(const NkbApiRequest &request,
   const repository::EvaluationResultRepository result_repository(database);
   std::string json;
   try {
-    json = result_repository.load(input.run_id, input.pair_run_id);
+    json = result_repository.load(
+        input.run_id, input.pair_run_id, input.pair_run_id != 0);
   } catch (const repository::NoEvaluationResults &) {
     return NKB_STATUS_NO_EVALUATION_RESULTS;
   }
   if (input.pair_run_id == 0) {
-    json = combine_persisted_overall_evaluation(
-        std::move(json), input.configuration_json, input.market_type_name);
+    const auto evaluation = combine_persisted_overall_evaluation_value(
+        std::move(json), input.configuration_json, input.market_type_name,
+        false, false);
+    const auto status = calculate_persisted_fluctuation_stress_metrics_from_value(
+        evaluation, input.stress_parameter, output);
+    if (status == NKB_STATUS_OK) {
+      response.output_size = sizeof(output);
+    }
+    return status;
   }
 
   const auto status = calculate_persisted_fluctuation_stress_metrics(

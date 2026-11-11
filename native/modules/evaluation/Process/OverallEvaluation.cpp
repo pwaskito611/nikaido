@@ -1,5 +1,6 @@
 #include "OverallEvaluation.hpp"
 #include "PerformanceMetrics.hpp"
+#include "shared/json/SimdJsonParser.hpp"
 
 #include <iguana/json_reader.hpp>
 #include <iguana/json_writer.hpp>
@@ -800,6 +801,9 @@ double apply_shared_capital(std::vector<Order> &orders,
   double capital = initial_capital;
   double reserved_risk = 0.0;
   double reserved_margin = 0.0;
+  std::vector<double> demands(orders.size(), 0.0);
+  std::vector<double> sizing_factors(orders.size(), 1.0);
+  std::vector<double> margin_demands(orders.size(), 0.0);
   std::size_t offset = 0;
   while (offset < events.size()) {
     const auto date = events[offset].date;
@@ -865,9 +869,6 @@ double apply_shared_capital(std::vector<Order> &orders,
         entry_events.push_back(&event);
       }
     }
-    std::vector<double> demands(orders.size(), 0.0);
-    std::vector<double> sizing_factors(orders.size(), 1.0);
-    std::vector<double> margin_demands(orders.size(), 0.0);
     double total_demand = 0.0;
     double total_margin_demand = 0.0;
     for (const auto *event : entry_events) {
@@ -1046,11 +1047,19 @@ Value execution_config(const Value &configuration) {
 Value build_result(Array &pair_runs, const Value &configuration,
                    std::string_view market_type_name,
                    std::vector<Order> &orders, double initial_capital,
-                   double ending_capital, const std::vector<CashFlow> &flows) {
+                   double ending_capital, const std::vector<CashFlow> &flows,
+                   bool include_decisions) {
   Array decisions;
   for (auto &pair_run : pair_runs) {
     const auto pair = text(member(pair_run, "pair_name"), "pair_name");
     auto &result = *member(pair_run, "result");
+    if (!include_decisions) {
+      if (auto *pair_decisions = member(result, "results");
+          pair_decisions != nullptr && pair_decisions->is_array()) {
+        Array{}.swap(std::get<Array>(*pair_decisions));
+      }
+      continue;
+    }
     auto &pair_decisions = array(member(result, "results"), "results");
     for (auto &decision : pair_decisions) {
       set(decision, "pair", Value(pair));
@@ -1278,12 +1287,12 @@ Value metrics_json(const NkbEvaluationMetricsOutput &metrics) {
 } // namespace
 
 iguana::jvalue combine_persisted_overall_evaluation_value(
-  std::string persisted_results_json,
-  std::string_view configuration_json,
-  std::string_view market_type_name) {
+    std::string persisted_results_json, std::string_view configuration_json,
+    std::string_view market_type_name, bool include_decisions,
+    bool include_performance_metrics) {
   Value envelope;
   Value configuration;
-  iguana::parse(envelope, persisted_results_json);
+  envelope = nikaido::json::parse_persisted_json(persisted_results_json);
   std::string{}.swap(persisted_results_json);
   iguana::parse(configuration, configuration_json);
   if (!envelope.is_object() || !configuration.is_object() ||
@@ -1466,21 +1475,29 @@ iguana::jvalue combine_persisted_overall_evaluation_value(
   }
 
   auto result = build_result(pair_runs, configuration, market_type_name, orders,
-                             initial_capital, ending_capital, cash_flows);
-  const auto metrics = calculate_metrics(result, initial_capital);
+                             initial_capital, ending_capital, cash_flows,
+                             include_decisions);
   Object response;
   response["result"] = std::move(result);
   response["successful_pair_count"] = integer(pair_runs.size());
-  response["performance_metrics"] = metrics_json(metrics);
+  if (include_performance_metrics) {
+    const auto metrics =
+        calculate_metrics(response.at("result"), initial_capital);
+    response["performance_metrics"] = metrics_json(metrics);
+  } else {
+    response["performance_metrics"] = Value(Object{});
+  }
   return Value(std::move(response));
 }
 
 std::string
 combine_persisted_overall_evaluation(std::string persisted_results_json,
                                      std::string_view configuration_json,
-                                     std::string_view market_type_name) {
+                                     std::string_view market_type_name,
+                                     bool include_decisions) {
   auto evaluation = combine_persisted_overall_evaluation_value(
-      std::move(persisted_results_json), configuration_json, market_type_name);
+      std::move(persisted_results_json), configuration_json, market_type_name,
+      include_decisions);
   std::string json;
   append_json(evaluation, json);
   return json;

@@ -30,7 +30,13 @@ class NativeEngine
             'operation' => $operation,
             'input' => $input,
         ];
-        if (! in_array($operation, ['performance_metrics', 'monte_carlo'], true)) {
+        if (! in_array($operation, [
+            'performance_metrics',
+            'monte_carlo',
+            'session_evaluation_page',
+            'session_stress',
+            'session_spread_stress',
+        ], true)) {
             $connectionName = config('database.default');
             $connection = config("database.connections.{$connectionName}");
             if (! is_array($connection) || ($connection['driver'] ?? null) !== 'mysql') {
@@ -83,7 +89,10 @@ class NativeEngine
             $response = json_decode($process->getOutput(), true);
             if (! is_array($response) || ($response['schema_version'] ?? null) !== 1
                 || ($response['execution_key'] ?? null) !== $executionKey) {
-                throw new RuntimeException('The native engine returned an invalid evaluation response contract.');
+                throw new RuntimeException(
+                    'The native engine returned an invalid evaluation response contract.'
+                    .$this->responseDiagnostic($process, $exitCode),
+                );
             }
             if ($exitCode !== 0 || ($response['status'] ?? null) !== 'completed') {
                 $code = $response['error']['code'] ?? 'engine_failure';
@@ -201,7 +210,10 @@ class NativeEngine
             $response = json_decode($process->getOutput(), true);
             if (! is_array($response) || ($response['schema_version'] ?? null) !== 1
                 || ($response['execution_key'] ?? null) !== $executionKey) {
-                throw new RuntimeException('The native engine returned an invalid response contract.');
+                throw new RuntimeException(
+                    'The native engine returned an invalid response contract.'
+                    .$this->responseDiagnostic($process, $exitCode),
+                );
             }
             if ($exitCode !== 0 || ($response['status'] ?? null) !== 'completed') {
                 $code = $response['error']['code'] ?? 'engine_failure';
@@ -285,5 +297,18 @@ class NativeEngine
     private function timestampMicros(\DateTimeInterface $timestamp): int
     {
         return ((int) $timestamp->format('U') * 1_000_000) + (int) $timestamp->format('u');
+    }
+
+    private function responseDiagnostic(Process $process, int $exitCode): string
+    {
+        $stderr = trim($process->getErrorOutput());
+        $stderr = $stderr === '' ? '<empty>' : substr($stderr, 0, 1000);
+
+        return sprintf(
+            ' (exit code %d; stdout %d bytes; stderr: %s)',
+            $exitCode,
+            strlen($process->getOutput()),
+            $stderr,
+        );
     }
 }

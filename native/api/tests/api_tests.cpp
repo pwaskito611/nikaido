@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 int main() {
   NkbBacktestInputCandle candle{};
@@ -163,6 +164,90 @@ int main() {
   assert(nikaido_execute(&persisted_overall_monte_carlo_request,
                          &persisted_overall_monte_carlo_response) ==
          NKB_STATUS_INVALID_ARGUMENT);
+
+  constexpr auto session_result =
+      R"({"initial_capital":100,"ending_capital":100,"pair":"EUR/USD","results":[],"order_history":[]})";
+  char session_page_json[4096]{};
+  NkbApiSessionEvaluationPageInput session_page_input{
+      .result_json = session_result,
+      .page = 1,
+      .page_size = 10,
+      .cluster_count = 0,
+      .selected_cluster = 1,
+  };
+  NkbApiSessionEvaluationPageOutput session_page_output{
+      .json = session_page_json,
+      .json_capacity = sizeof(session_page_json),
+  };
+  NkbApiRequest session_page_request{
+      NKB_API_VERSION,
+      NKB_API_MODULE_EVALUATION,
+      NKB_API_OPERATION_BUILD_SESSION_EVALUATION_PAGE,
+      &session_page_input,
+      sizeof(session_page_input),
+  };
+  NkbApiResponse session_page_response{
+      NKB_STATUS_OK,
+      &session_page_output,
+      sizeof(session_page_output),
+      0,
+  };
+  assert(nikaido_execute(&session_page_request, &session_page_response) ==
+         NKB_STATUS_OK);
+  assert(session_page_response.output_size > 0);
+  assert(std::strstr(session_page_json, "\"order_count\":0") != nullptr);
+
+  NkbApiSessionStressMetricsInput session_stress_input{
+      .result_json = session_result,
+      .stress_parameter = 0.0,
+  };
+  NkbApiSessionStressMetricsOutput session_stress_output{};
+  NkbApiRequest session_stress_request{
+      NKB_API_VERSION,
+      NKB_API_MODULE_EVALUATION,
+      NKB_API_OPERATION_CALCULATE_SESSION_STRESS_METRICS,
+      &session_stress_input,
+      sizeof(session_stress_input),
+  };
+  NkbApiResponse session_stress_response{
+      NKB_STATUS_OK,
+      &session_stress_output,
+      sizeof(session_stress_output),
+      0,
+  };
+  assert(nikaido_execute(&session_stress_request, &session_stress_response) ==
+         NKB_STATUS_OK);
+  assert(session_stress_output.baseline.values[0] == 0.0);
+  assert(session_stress_output.scenario.values[0] == 0.0);
+
+  char session_spread_json[4096]{};
+  NkbApiSessionSpreadStressInput session_spread_input{
+      .result_json = session_result,
+      .addition_pips = 1.0,
+      .synthetic_spread = 1,
+      .output_capacity_limit = sizeof(session_spread_json),
+  };
+  NkbApiSessionSpreadStressOutput session_spread_output{
+      .json = session_spread_json,
+      .json_capacity = sizeof(session_spread_json),
+  };
+  NkbApiRequest session_spread_request{
+      NKB_API_VERSION,
+      NKB_API_MODULE_EVALUATION,
+      NKB_API_OPERATION_CALCULATE_SESSION_SPREAD_STRESS,
+      &session_spread_input,
+      sizeof(session_spread_input),
+  };
+  NkbApiResponse session_spread_response{
+      NKB_STATUS_OK,
+      &session_spread_output,
+      sizeof(session_spread_output),
+      0,
+  };
+  assert(nikaido_execute(&session_spread_request, &session_spread_response) ==
+         NKB_STATUS_OK);
+  assert(session_spread_response.output_size > 0);
+  assert(std::strstr(session_spread_json, "\"synthetic\":true") != nullptr);
 
   NkbApiPersistedStressMetricsInput stress_metrics_input{};
   NkbApiPersistedStressMetricsOutput stress_metrics_output{};

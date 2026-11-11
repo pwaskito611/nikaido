@@ -17,6 +17,7 @@ use App\Feature\Evaluation\Process\BacktestClusterAnalysisProcess;
 use App\Feature\Evaluation\Process\FluctuationStressTestProcess;
 use App\Feature\Evaluation\Process\MonteCarloSimulationProcess;
 use App\Feature\Evaluation\Process\SpreadStressTestProcess;
+use App\Feature\Evaluation\Request\BacktestResultsRequest;
 use App\Platform\Native\EvaluationWorkloadLimitExceeded;
 use App\Platform\Native\InvalidPersistedEvaluationTrade;
 use App\Platform\Native\InvalidPersistedMonteCarloConfiguration;
@@ -233,6 +234,85 @@ class AnalyzeBacktestResultsAction
     }
 
     /**
+     * @param  array<string, mixed>  $result
+     * @return array<string, mixed>
+     */
+    public function executeSessionEvaluationPage(
+        BacktestResultsRequest $request,
+        array $result,
+    ): array {
+        $options = $request->toAnalysisOptions();
+
+        return $this->native->evaluate('session_evaluation_page', [
+            'result_json' => json_encode(
+                $result,
+                JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION,
+            ),
+            'page' => (int) ($request->validated('page') ?? 1),
+            'page_size' => 10,
+            'cluster_count' => $options->clusterCount->getOrNull() ?? 0,
+            'selected_cluster' => $options->selectedCluster,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $result
+     * @return array{stressTest: ?array<string, mixed>, spreadStressTest: ?array<string, mixed>, monteCarlo: ?array<string, mixed>}
+     */
+    public function executeSessionOptionalAnalyses(
+        BacktestAnalysisOptions $options,
+        array $result,
+    ): array {
+        $stressTest = $options->stressParameter->map(
+            function (float $parameter) use ($result): FluctuationStressTestResult {
+                try {
+                    return $this->runStressTest->executeSessionResult($result, $parameter);
+                } catch (InvalidPersistedStressTestInput $exception) {
+                    throw ValidationException::withMessages([
+                        'stress_x' => $exception->getMessage(),
+                    ]);
+                }
+            },
+        );
+        $spreadStressTest = $options->spreadAdditionPips->map(
+            function (float $additionPips) use ($options, $result): SpreadStressTestResult {
+                try {
+                    return $this->runSpreadStress->executeSessionResult(
+                        $result,
+                        $additionPips,
+                        $options->syntheticSpread,
+                    );
+                } catch (NoObservedSpread|EvaluationWorkloadLimitExceeded $exception) {
+                    throw ValidationException::withMessages([
+                        'spread_addition_pips' => $exception->getMessage(),
+                    ]);
+                }
+            },
+        );
+        $monteCarlo = $options->monteCarloConfig->map(
+            function (MonteCarloSimulationConfig $config) use ($result): MonteCarloSimulationResult {
+                return $this->runMonteCarloAnalysis(
+                    $this->sessionOrders($result),
+                    $config,
+                    null,
+                );
+            },
+        );
+
+        return [
+            'stressTest' => $stressTest->map(
+                static fn (FluctuationStressTestResult $analysis): array => $analysis->toArray(),
+            )->getOrNull(),
+            'spreadStressTest' => $spreadStressTest->map(
+                static fn (SpreadStressTestResult $analysis): array => $analysis->toArray(),
+            )->getOrNull(),
+            'monteCarlo' => $monteCarlo->map(
+                static fn (MonteCarloSimulationResult $analysis): array => $analysis->toArray(),
+            )->getOrNull(),
+        ];
+    }
+
+    /**
      * Drawdown statistics use realized equity after each exit fill and include
      * only observations below the running all-time high for average and median.
      *
@@ -365,13 +445,6 @@ class AnalyzeBacktestResultsAction
             ]);
         }
 
-        $tradesPerSimulation = $config->tradesPerSimulation ?? $closedTrades->count();
-        if ($config->simulationCount * $tradesPerSimulation > MonteCarloSimulationConfig::MAX_SIMULATED_TRADES) {
-            throw ValidationException::withMessages([
-                'simulation_count' => 'The requested simulation workload exceeds the supported limit.',
-            ]);
-        }
-
         $trades = $closedTrades->map(
             static fn (BacktestAnalysisOrder $order): MonteCarloTrade => new MonteCarloTrade(
                 profitLoss: $order->profitLoss->getOrElse(0.0),
@@ -380,5 +453,27 @@ class AnalyzeBacktestResultsAction
         );
 
         return $this->runMonteCarlo->execute($trades, $config);
+    }
+
+    /**
+     * @param  array<string, mixed>  $result
+     * @return Vec<BacktestAnalysisOrder>
+     */
+    private function sessionOrders(array $result): Vec
+    {
+        $orders = $result['order_history'] ?? null;
+        if (! is_array($orders) || ! array_is_list($orders)) {
+            throw new \UnexpectedValueException('Backtest result requires an order-history list.');
+        }
+
+        return Vec::fromArray($orders)->map(
+            static function (mixed $order): BacktestAnalysisOrder {
+                if (! is_array($order)) {
+                    throw new \UnexpectedValueException('Every backtest order must be a record.');
+                }
+
+                return BacktestAnalysisOrder::fromArray($order);
+            },
+        );
     }
 }

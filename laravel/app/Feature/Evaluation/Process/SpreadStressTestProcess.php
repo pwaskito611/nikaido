@@ -43,6 +43,36 @@ final class SpreadStressTestProcess
             'market_type_name' => $marketTypeName ?? '',
             'output_capacity_limit' => 32 * 1024 * 1024,
         ]);
+
+        return $this->mapNativeResult($result);
+    }
+
+    /**
+     * @param  array<string, mixed>  $result
+     */
+    public function executeSessionResult(
+        array $result,
+        float $additionPips,
+        bool $synthetic,
+    ): SpreadStressTestResult {
+        $nativeResult = ($this->native ?? new NativeEngine)->evaluate('session_spread_stress', [
+            'result_json' => json_encode(
+                $result,
+                JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION,
+            ),
+            'addition_pips' => $additionPips,
+            'synthetic' => $synthetic,
+            'output_capacity_limit' => 8 * 1024 * 1024,
+        ]);
+
+        return $this->mapNativeResult($nativeResult);
+    }
+
+    /**
+     * @param  array<string, mixed>  $result
+     */
+    private function mapNativeResult(array $result): SpreadStressTestResult
+    {
         if (! is_array($result['trades'] ?? null)) {
             throw new UnexpectedValueException('Native spread stress returned invalid trade details.');
         }

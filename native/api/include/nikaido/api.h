@@ -22,6 +22,9 @@ enum {
   NKB_API_OPERATION_CALCULATE_PERSISTED_SPREAD_STRESS = 9,
   NKB_API_OPERATION_LOAD_PERSISTED_EVALUATION_PAGE = 10,
   NKB_API_OPERATION_RUN_PERSISTED_OVERALL_MONTE_CARLO = 11,
+  NKB_API_OPERATION_BUILD_SESSION_EVALUATION_PAGE = 12,
+  NKB_API_OPERATION_CALCULATE_SESSION_STRESS_METRICS = 13,
+  NKB_API_OPERATION_CALCULATE_SESSION_SPREAD_STRESS = 14,
 };
 
 typedef struct {
@@ -130,6 +133,32 @@ typedef struct {
 } NkbApiPersistedEvaluationPageInput;
 
 typedef NkbApiEvaluationLoadOutput NkbApiPersistedEvaluationPageOutput;
+
+typedef struct {
+  const char *result_json;
+  uint32_t page;
+  uint32_t page_size;
+  uint32_t cluster_count;
+  uint32_t selected_cluster;
+} NkbApiSessionEvaluationPageInput;
+
+typedef NkbApiEvaluationLoadOutput NkbApiSessionEvaluationPageOutput;
+
+typedef struct {
+  const char *result_json;
+  double stress_parameter;
+} NkbApiSessionStressMetricsInput;
+
+typedef NkbPersistedStressMetricsOutput NkbApiSessionStressMetricsOutput;
+
+typedef struct {
+  const char *result_json;
+  double addition_pips;
+  int32_t synthetic_spread;
+  uint64_t output_capacity_limit;
+} NkbApiSessionSpreadStressInput;
+
+typedef NkbPersistedSpreadStressOutput NkbApiSessionSpreadStressOutput;
 
 typedef NkbEvaluationMetricsInput NkbApiEvaluationMetricsInput;
 typedef NkbEvaluationMetricsOutput NkbApiEvaluationMetricsOutput;

@@ -111,11 +111,14 @@ pair-run results, applies shared/separate capital synchronization, and returns
 the combined result with overall performance metrics; Laravel no longer loads
 or combines each pair result. Persisted pair and overall result pages now use
 one key-based native operation for the overview, cluster/capital summaries,
-performance metrics, candle counts, and requested detail page. It returns at
-most 50 order, rejection, and decision rows, and down-samples the capital
-chart to at most 50 points; complete persisted histories are not returned to
-PHP. Each page uses one fixed-capacity 8 MiB response; an oversized response
-returns a workload-limit error instead of retrying the database load. Persisted
+performance metrics, and requested detail page. Pair pages return at most 50
+order, rejection, and decision rows. Overall pages omit per-candle decisions
+before loading the pair results and show the full-history order summary; open a
+pair detail page for its complete decision history. Both page types down-sample
+the capital chart to at most 50 points, and complete persisted histories are
+not returned to PHP. Each page uses one fixed-capacity 8 MiB response; an
+oversized response returns a workload-limit error instead of retrying the
+database load. Persisted
 pair and overall fluctuation and spread stress each use one native request with
 the run key, stress options, and bounded overall metadata when applicable. C++
 reads and combines the persisted results, calculates the stress scenario, and

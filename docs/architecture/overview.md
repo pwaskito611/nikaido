@@ -14,7 +14,6 @@ primary environment files remain at the repository root.
 | [`laravel/app/Platform/Strategy/`](../../laravel/app/Platform/Strategy/) | Laravel adapter that marshals each backtest strategy event and current capital to the C++ strategy entry point through the native ABI. |
 | [`src/main.cpp`](../../src/main.cpp) | C++23 built-in strategy entry point; it evaluates a single event and explicit prior state. |
 | [`src/Strategy/`](../../src/Strategy/) | C++ strategy enums and data types consumed by the strategy entry point. |
-| [`native/modules/events-runner/`](../../native/modules/events-runner/) | C++ event-sequence orchestration over the single-event strategy; not yet used by the production backtest path. |
 | [`native/modules/backtest/`](../../native/modules/backtest/) | Owns database-backed one-shot backtest execution, strategy event iteration, orders, fills, and capital simulation. |
 | [`native/modules/evaluation/`](../../native/modules/evaluation/) | Owns evaluation calculations and persisted evaluation workflows exposed by the native CLI. |
 | [`native/platform/ffi/`](../../native/platform/ffi/) | Versioned C ABI declarations and native ABI tests used internally by the CLI. |

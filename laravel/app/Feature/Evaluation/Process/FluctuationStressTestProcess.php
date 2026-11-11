@@ -50,6 +50,27 @@ class FluctuationStressTestProcess
         );
     }
 
+    /**
+     * @param  array<string, mixed>  $result
+     */
+    public function executeSessionResult(array $result, float $x): FluctuationStressTestResult
+    {
+        $nativeMetrics = ($this->native ?? new NativeEngine)->evaluate('session_stress', [
+            'result_json' => json_encode(
+                $result,
+                JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION,
+            ),
+            'stress_parameter' => $x,
+        ]);
+
+        return new FluctuationStressTestResult(
+            baseline: $this->metricsFromNative($nativeMetrics['baseline']),
+            scenario: $this->metricsFromNative($nativeMetrics['scenario']),
+            orders: Vec::empty(),
+            x: $x,
+        );
+    }
+
     public function execute(StressTestInput $input, float $x): FluctuationStressTestResult
     {
         if (! is_finite($x) || $x < 0) {

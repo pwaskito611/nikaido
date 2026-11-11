@@ -50,6 +50,11 @@ configured initial-capital amount. Separate mode starts with the sum of
 successful pair initial capitals and replays recorded capital changes
 chronologically; the mean per-pair values are also reported.
 
+The overall evaluation page omits per-candle strategy decisions to limit
+memory use when combining many pair histories. Its capital, performance, and
+order summaries remain available; open a pair's detail page to inspect its
+complete decision history.
+
 ## Shared and separate capital
 
 In `separate` mode, each pair backtest starts from the configured capital and

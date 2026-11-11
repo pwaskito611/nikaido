@@ -43,13 +43,21 @@ std::int32_t load_persisted_evaluation_page_action(const NkbApiRequest &request,
     throw std::runtime_error("Native evaluation database connection failed: " +
                              database.get_last_error());
   }
+  constexpr auto overall_json_limit = 16U * 1024U * 1024U;
+  const auto maximum_json_bytes =
+      input.pair_run_id == 0
+          ? overall_json_limit
+          : std::numeric_limits<std::size_t>::max();
   const repository::EvaluationResultRepository result_repository(
-      database, std::numeric_limits<std::size_t>::max());
+      database, maximum_json_bytes);
   std::string persisted_results;
   try {
-    persisted_results = result_repository.load(input.run_id, input.pair_run_id);
+    persisted_results = result_repository.load(
+        input.run_id, input.pair_run_id, input.pair_run_id != 0);
   } catch (const repository::NoEvaluationResults &) {
     return NKB_STATUS_NO_EVALUATION_RESULTS;
+  } catch (const repository::EvaluationResultWorkloadLimitExceeded &) {
+    return NKB_STATUS_EVALUATION_WORKLOAD_LIMIT_EXCEEDED;
   }
   std::string json;
   if (input.pair_run_id != 0) {
@@ -59,7 +67,7 @@ std::int32_t load_persisted_evaluation_page_action(const NkbApiRequest &request,
   } else {
     auto evaluation = combine_persisted_overall_evaluation_value(
         std::move(persisted_results), input.configuration_json,
-        input.market_type_name);
+        input.market_type_name, false);
     json = build_persisted_evaluation_page_from_value(
         std::move(evaluation), input.page, input.page_size, input.cluster_count,
         input.selected_cluster);

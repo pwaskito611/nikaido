@@ -13,6 +13,7 @@
         @else
             <p class="analysis-note">Separate capital per pair · {{ $successfulPairCount }} successful pair(s). Each pair is backtested independently with its own starting capital and does not share or reserve capital with other pairs. Overall initial and ending capital are sums across successful pairs; the average starting and ending capital per pair are shown below. Ending capital includes realized P/L only; floating P/L is not included. P/L is combined as reported, without FX conversion, so all pair results must use the same account unit.</p>
         @endif
+        <p class="analysis-note">Per-candle strategy decisions and engine-level entry rejections are not loaded in this combined view. Open an individual pair's detail page to review them.</p>
     @endif
     @if ($executionConfig !== null)
         <p class="analysis-note">
@@ -48,9 +49,21 @@
         </p>
     @endif
     <div class="metric-grid">
-        <div class="metric-card"><span class="eyebrow">CANDLES EVALUATED</span><strong>{{ $evaluatedCandleCount }}</strong><span class="metric-note">unique candles evaluated across intrabar phases</span></div>
+        @if ($successfulPairCount === null)
+            <div class="metric-card"><span class="eyebrow">CANDLES EVALUATED</span><strong>{{ $evaluatedCandleCount }}</strong><span class="metric-note">unique candles evaluated across intrabar phases</span></div>
+        @endif
         <div class="metric-card"><span class="eyebrow">ORDERS OPENED</span><strong>{{ $openedOrderCount }}</strong><span class="metric-note">excludes entries rejected for insufficient shared risk capital</span></div>
-        <div class="metric-card"><span class="eyebrow">REJECTED ORDERS</span><strong>{{ $rejectedOrderCount }}</strong><span class="metric-note">{{ $engineRejectedOrderCount }} engine | {{ $sharedRejectedOrderCount }} shared capital</span></div>
+        <div class="metric-card">
+            <span class="eyebrow">{{ $successfulPairCount === null ? 'REJECTED ORDERS' : 'SHARED REJECTIONS' }}</span>
+            <strong>{{ $successfulPairCount === null ? $rejectedOrderCount : $sharedRejectedOrderCount }}</strong>
+            <span class="metric-note">
+                @if ($successfulPairCount === null)
+                    {{ $engineRejectedOrderCount }} engine | {{ $sharedRejectedOrderCount }} shared capital
+                @else
+                    excluded by portfolio risk or margin limits
+                @endif
+            </span>
+        </div>
         <div class="metric-card"><span class="eyebrow">CLOSED ORDERS</span><strong>{{ $closedOrderCount }}</strong><span class="metric-note">closed by SL, TP, or strategy</span></div>
         <div class="metric-card"><span class="eyebrow">PROFIT FACTOR</span><strong>{{ $closedTradeCount === 0 ? '—' : ($profitFactor === null ? '—' : (is_infinite($profitFactor) ? '∞' : number_format($profitFactor, 2))) }}</strong><span class="metric-note">profitable net P/L ÷ losing net P/L across closed trades</span></div>
         <div class="metric-card"><span class="eyebrow">AVERAGE DRAWDOWN</span><strong>{{ number_format($averageDrawdownPercent, 2) }}%</strong><span class="metric-note">mean realized-equity drawdown below all-time high</span></div>
@@ -103,29 +116,31 @@
             <div class="metric-card"><span class="eyebrow">CLUSTER END CAPITAL</span><strong>{{ number_format($clusterAnalysis['capital_end'], 2) }}</strong></div>
         </div>
     </section>
-    <section class="data-panel results-panel">
-        <div class="panel-top"><div><span class="eyebrow">DATA SCOPE</span><h2>Full history or cluster</h2></div></div>
-        <form method="GET" action="{{ $analysisAction }}" style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;padding:0 20px 20px">
-            <label>Clusters
-                <select name="clusters" onchange="this.form.submit()">
-                    <option value="full" @selected($clusterCount === null)>Full history</option>
-                    @foreach (range(2, 10) as $count)
-                        <option value="{{ $count }}" @selected($clusterCount === $count)>{{ $count }} clusters</option>
-                    @endforeach
-                </select>
-            </label>
-            @if ($clusterCount !== null)
-                <label>View cluster
-                    <select name="cluster" onchange="this.form.submit()">
-                        @foreach ($clusterOptions as $clusterOption)
-                            <option value="{{ $clusterOption }}" @selected($selectedCluster === $clusterOption)>Cluster {{ $clusterOption }}</option>
+    @if ($successfulPairCount === null)
+        <section class="data-panel results-panel">
+            <div class="panel-top"><div><span class="eyebrow">DATA SCOPE</span><h2>Full history or cluster</h2></div></div>
+            <form method="GET" action="{{ $analysisAction }}" style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;padding:0 20px 20px">
+                <label>Clusters
+                    <select name="clusters" onchange="this.form.submit()">
+                        <option value="full" @selected($clusterCount === null)>Full history</option>
+                        @foreach (range(2, 10) as $count)
+                            <option value="{{ $count }}" @selected($clusterCount === $count)>{{ $count }} clusters</option>
                         @endforeach
                     </select>
                 </label>
-            @endif
-            <button class="button button-secondary" type="submit">Apply view</button>
-        </form>
-    </section>
+                @if ($clusterCount !== null)
+                    <label>View cluster
+                        <select name="cluster" onchange="this.form.submit()">
+                            @foreach ($clusterOptions as $clusterOption)
+                                <option value="{{ $clusterOption }}" @selected($selectedCluster === $clusterOption)>Cluster {{ $clusterOption }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                @endif
+                <button class="button button-secondary" type="submit">Apply view</button>
+            </form>
+        </section>
+    @endif
     <section class="data-panel results-panel">
         <div class="panel-top"><div><span class="eyebrow">SYNTHETIC SENSITIVITY ANALYSIS</span><h2>Fluctuation Stress Test</h2></div><span class="record-count">FULL BASELINE</span></div>
         <form method="GET" action="{{ $analysisAction }}" style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;padding:0 20px 20px">
@@ -428,8 +443,9 @@
             </table>
         </div>
     </section>
-    <section class="data-panel results-panel">
-        <div class="panel-top"><div><span class="eyebrow">STRATEGY OUTPUT</span><h2>Intrabar decisions</h2></div><span class="record-count">{{ $decisions->total() }} DECISIONS</span></div>
+    @if ($successfulPairCount === null)
+        <section class="data-panel results-panel">
+            <div class="panel-top"><div><span class="eyebrow">STRATEGY OUTPUT</span><h2>Intrabar decisions</h2></div><span class="record-count">{{ $decisions->total() }} DECISIONS</span></div>
         <div class="table-scroll">
             <table>
             <thead><tr>@if (isset($decisions->items()[0]['pair']))<th>PAIR</th>@endif<th>DATE</th><th>PHASE</th><th>PRICE</th><th>SIGNAL</th><th>QUANTITY</th><th>STOP LOSS</th><th>TAKE PROFIT</th></tr></thead>
@@ -454,5 +470,6 @@
         @if ($decisions->hasPages())
             <div class="pagination-wrap">{{ $decisions->links() }}</div>
         @endif
-    </section>
+        </section>
+    @endif
 @endsection

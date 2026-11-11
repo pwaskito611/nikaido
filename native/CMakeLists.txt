@@ -22,6 +22,15 @@ if(NOT ormpp_POPULATED)
     FetchContent_Populate(ormpp)
 endif()
 
+FetchContent_Declare(
+    simdjson
+    GIT_REPOSITORY https://github.com/simdjson/simdjson.git
+    GIT_TAG v3.12.3
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(simdjson)
+set_target_properties(simdjson PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 set(NIKAIDO_NATIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/output")
 file(MAKE_DIRECTORY "${NIKAIDO_NATIVE_OUTPUT_DIRECTORY}")
 if(NOT DEFINED NIKAIDO_ENGINE_OUTPUT_DIRECTORY)
@@ -74,6 +83,9 @@ add_library(
     modules/evaluation/Action/CalculatePersistedPairMetricsAction.cpp
     modules/evaluation/Action/RunPersistedMonteCarloAction.cpp
     modules/evaluation/Action/RunPersistedOverallMonteCarloAction.cpp
+    modules/evaluation/Action/BuildSessionEvaluationPageAction.cpp
+    modules/evaluation/Action/CalculateSessionStressMetricsAction.cpp
+    modules/evaluation/Action/CalculateSessionSpreadStressAction.cpp
     modules/evaluation/Action/CalculatePersistedStressMetricsAction.cpp
     modules/evaluation/Action/CombinePersistedOverallEvaluationAction.cpp
     modules/evaluation/Action/CalculatePersistedSpreadStressAction.cpp
@@ -97,7 +109,12 @@ target_include_directories(nikaido_native SYSTEM PRIVATE
     "${ormpp_SOURCE_DIR}/ormpp"
 )
 target_compile_definitions(nikaido_native PRIVATE ORMPP_ENABLE_MYSQL ORMPP_ENABLE_SQLITE3)
-target_link_libraries(nikaido_native PRIVATE PkgConfig::MARIADB)
+target_link_libraries(
+    nikaido_native
+    PRIVATE
+        PkgConfig::MARIADB
+        simdjson::simdjson
+)
 target_compile_definitions(
     nikaido_native
     PRIVATE
@@ -269,7 +286,6 @@ if(BUILD_TESTING)
         ../src/Strategy/FixedPoint.cpp
         ../src/Strategy/Indicators.cpp
         ../src/Strategy/RiskSizing.cpp
-        modules/events-runner/Process/EventsRunner.cpp
     )
     nikaido_configure_cpp_target(nikaido_native_ffi_tests)
     target_include_directories(nikaido_native_ffi_tests
@@ -351,6 +367,10 @@ if(BUILD_TESTING)
         "${ormpp_SOURCE_DIR}"
         "${ormpp_SOURCE_DIR}/ormpp"
     )
+    target_link_libraries(
+        nikaido_evaluation_tests
+        PRIVATE simdjson::simdjson
+    )
     add_test(NAME nikaido_evaluation_tests COMMAND nikaido_evaluation_tests)
 
     add_executable(
@@ -372,6 +392,10 @@ if(BUILD_TESTING)
     target_include_directories(nikaido_overall_evaluation_tests SYSTEM PRIVATE
         "${ormpp_SOURCE_DIR}"
         "${ormpp_SOURCE_DIR}/ormpp"
+    )
+    target_link_libraries(
+        nikaido_overall_evaluation_tests
+        PRIVATE simdjson::simdjson
     )
     add_test(
         NAME nikaido_overall_evaluation_tests
@@ -397,6 +421,10 @@ if(BUILD_TESTING)
         PRIVATE
             "${ormpp_SOURCE_DIR}"
             "${ormpp_SOURCE_DIR}/ormpp"
+    )
+    target_link_libraries(
+        nikaido_persisted_evaluation_page_tests
+        PRIVATE simdjson::simdjson
     )
     add_test(
         NAME nikaido_persisted_evaluation_page_tests
@@ -432,27 +460,11 @@ if(BUILD_TESTING)
             "${ormpp_SOURCE_DIR}/ormpp"
     )
     target_link_libraries(nikaido_evaluation_repository_tests
-        PRIVATE PkgConfig::MARIADB SQLite::SQLite3
+        PRIVATE PkgConfig::MARIADB SQLite::SQLite3 simdjson::simdjson
     )
     add_test(
         NAME nikaido_evaluation_repository_tests
         COMMAND nikaido_evaluation_repository_tests
     )
 
-    add_executable(
-        nikaido_events_runner_tests
-        modules/events-runner/tests/events_runner_tests.cpp
-        modules/events-runner/Process/EventsRunner.cpp
-        ../src/main.cpp
-        ../src/Strategy/FixedPoint.cpp
-        ../src/Strategy/Indicators.cpp
-        ../src/Strategy/RiskSizing.cpp
-    )
-    nikaido_configure_cpp_target(nikaido_events_runner_tests)
-    target_include_directories(nikaido_events_runner_tests
-        PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/../src"
-    )
-    add_test(NAME nikaido_events_runner_tests COMMAND nikaido_events_runner_tests)
 endif()

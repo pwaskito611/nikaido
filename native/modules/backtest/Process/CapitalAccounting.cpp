@@ -40,9 +40,7 @@ std::int32_t apply_capital_adjustments(double current_capital,
                                        const double *adjustments,
                                        std::uint64_t adjustment_count,
                                        double &output_capital) noexcept {
-  constexpr std::uint64_t max_adjustments = 1024;
-  if ((adjustment_count > 0 && adjustments == nullptr) ||
-      adjustment_count > max_adjustments) {
+  if (adjustment_count > 0 && adjustments == nullptr) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }
 

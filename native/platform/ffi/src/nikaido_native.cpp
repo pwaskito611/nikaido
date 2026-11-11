@@ -116,15 +116,18 @@ int32_t nkb_backtest_prepare_strategy(
     const NkbCandle *previous_candle, const NkbBacktestInputCandle *input,
     uint64_t candle_count, double current_capital, double pnl_per_price_unit,
     NkbStrategyDecision *output, uint64_t output_capacity) {
-  constexpr std::uint64_t max_candles = 100'000'000;
   if (state == nullptr ||
       (has_previous_candle != 0 && has_previous_candle != 1) ||
       (has_previous_candle != 0 && previous_candle == nullptr) ||
       (has_previous_candle == 0 && previous_candle != nullptr) ||
-      (candle_count > 0 && (input == nullptr || output == nullptr)) ||
-      candle_count > max_candles ||
-      candle_count > std::numeric_limits<std::uint64_t>::max() / 7 ||
-      output_capacity < candle_count * 7) {
+      (candle_count > 0 && (input == nullptr || output == nullptr))) {
+    return NKB_STATUS_INVALID_ARGUMENT;
+  }
+  if (candle_count > std::numeric_limits<std::uint64_t>::max() / 7 ||
+      candle_count > std::numeric_limits<std::size_t>::max()) {
+    return NKB_STATUS_OVERFLOW;
+  }
+  if (output_capacity < candle_count * 7) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }
   if (!std::isfinite(current_capital) || current_capital <= 0.0 ||
@@ -554,41 +557,45 @@ int32_t nkb_backtest_consume_entry_notional_days(
     double exit_quantity, int64_t exit_timestamp, double *output_notional_days,
     double *output_consumed_quantities,
     NkbBacktestEntryLot *output_remaining_entry_lots) {
-  if (entry_lot_count > 1'000'000 ||
+  if (entry_lot_count > std::numeric_limits<std::size_t>::max() ||
       (entry_lot_count > 0 &&
        (entry_lots == nullptr || output_consumed_quantities == nullptr ||
         output_remaining_entry_lots == nullptr)) ||
       output_notional_days == nullptr) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }
-  const auto lots =
-      entry_lot_count == 0
-          ? std::span<const NkbBacktestEntryLot>{}
-          : std::span<const NkbBacktestEntryLot>{
-                entry_lots, static_cast<std::size_t>(entry_lot_count)};
-  const auto result = nikaido::backtest::consume_entry_notional_days(
-      lots, exit_quantity, exit_timestamp);
-  if (!result) {
-    switch (result.error()) {
-    case nikaido::backtest::EntryNotionalDaysError::invalid_input:
-      return NKB_STATUS_INVALID_VALUE;
-    case nikaido::backtest::EntryNotionalDaysError::exit_precedes_entry:
-      return NKB_STATUS_EXIT_PRECEDES_ENTRY;
-    case nikaido::backtest::EntryNotionalDaysError::insufficient_entry_quantity:
-      return NKB_STATUS_INSUFFICIENT_ENTRY_QUANTITY;
-    case nikaido::backtest::EntryNotionalDaysError::overflow:
-      return NKB_STATUS_OVERFLOW;
+  try {
+    const auto lots =
+        entry_lot_count == 0
+            ? std::span<const NkbBacktestEntryLot>{}
+            : std::span<const NkbBacktestEntryLot>{
+                  entry_lots, static_cast<std::size_t>(entry_lot_count)};
+    const auto result = nikaido::backtest::consume_entry_notional_days(
+        lots, exit_quantity, exit_timestamp);
+    if (!result) {
+      switch (result.error()) {
+      case nikaido::backtest::EntryNotionalDaysError::invalid_input:
+        return NKB_STATUS_INVALID_VALUE;
+      case nikaido::backtest::EntryNotionalDaysError::exit_precedes_entry:
+        return NKB_STATUS_EXIT_PRECEDES_ENTRY;
+      case nikaido::backtest::EntryNotionalDaysError::insufficient_entry_quantity:
+        return NKB_STATUS_INSUFFICIENT_ENTRY_QUANTITY;
+      case nikaido::backtest::EntryNotionalDaysError::overflow:
+        return NKB_STATUS_OVERFLOW;
+      }
+      return NKB_STATUS_INTERNAL_ERROR;
     }
+
+    *output_notional_days = result->notional_days;
+    for (std::size_t index = 0; index < result->consumed_quantities.size();
+         ++index) {
+      output_consumed_quantities[index] = result->consumed_quantities[index];
+      output_remaining_entry_lots[index] = result->remaining_entry_lots[index];
+    }
+    return NKB_STATUS_OK;
+  } catch (...) {
     return NKB_STATUS_INTERNAL_ERROR;
   }
-
-  *output_notional_days = result->notional_days;
-  for (std::size_t index = 0; index < result->consumed_quantities.size();
-       ++index) {
-    output_consumed_quantities[index] = result->consumed_quantities[index];
-    output_remaining_entry_lots[index] = result->remaining_entry_lots[index];
-  }
-  return NKB_STATUS_OK;
 }
 
 } // extern "C"

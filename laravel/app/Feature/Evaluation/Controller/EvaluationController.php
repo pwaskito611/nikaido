@@ -52,12 +52,9 @@ class EvaluationController
     ): View {
         set_time_limit(0);
 
-        $options = $request->toAnalysisOptions();
         $overall = $loadEvaluation->execute(
             $marketTypeBacktestRun,
             (int) ($request->validated('page') ?? 1),
-            $options->clusterCount->getOrNull(),
-            $options->selectedCluster,
         );
 
         return view('workbench.tests.results', $preparePage->execute(

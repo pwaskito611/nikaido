@@ -11,7 +11,6 @@
 namespace nikaido::backtest {
 namespace {
 
-constexpr std::uint64_t maximum_entry_lots = 1'000'000;
 constexpr auto scale = static_cast<__int128>(fixed_point_scale);
 
 template <typename Fixed>
@@ -57,8 +56,7 @@ round_divide(__int128 numerator, __int128 denominator) noexcept {
 std::expected<EntryNotionalDaysResult, EntryNotionalDaysError>
 consume_entry_notional_days(std::span<const NkbBacktestEntryLot> entry_lots,
                             double exit_quantity, std::int64_t exit_timestamp) {
-  if (entry_lots.size() > maximum_entry_lots || !std::isfinite(exit_quantity) ||
-      exit_quantity < 0.0) {
+  if (!std::isfinite(exit_quantity) || exit_quantity < 0.0) {
     return std::unexpected(EntryNotionalDaysError::invalid_input);
   }
 

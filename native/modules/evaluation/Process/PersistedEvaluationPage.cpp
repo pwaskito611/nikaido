@@ -1,5 +1,6 @@
 #include "PersistedEvaluationPage.hpp"
 #include "PerformanceMetrics.hpp"
+#include "shared/json/SimdJsonParser.hpp"
 
 #include <iguana/json_reader.hpp>
 
@@ -326,7 +327,7 @@ std::string build_persisted_evaluation_page(std::string_view evaluation_json,
                                             std::uint32_t cluster_count,
                                             std::uint32_t selected_cluster) {
   Value evaluation;
-  iguana::parse(evaluation, evaluation_json);
+  evaluation = nikaido::json::parse_persisted_json(evaluation_json);
   return build_persisted_evaluation_page_from_value(
     std::move(evaluation), page, page_size, cluster_count, selected_cluster);
 }

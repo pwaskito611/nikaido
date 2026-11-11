@@ -42,7 +42,7 @@ class BacktestController
             $run = $initiateMarketTypeBacktest->execute($request->validated());
 
             return redirect()->route('workbench.tests.market-type-runs.show', $run)
-                ->with('status', 'Parallel backtest queued for '.$run->total_pairs.' market pair(s).');
+                ->with('status', 'Multi-pair backtest queued for '.$run->total_pairs.' market pair(s).');
         }
 
         $run = $initiateMarketTypeBacktest->executeSinglePair($request->validated());

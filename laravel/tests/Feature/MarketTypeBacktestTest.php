@@ -57,6 +57,8 @@ class MarketTypeBacktestTest extends TestCase
 
         $this->get('/workbench/tests/create')
             ->assertOk()
+            ->assertSee('Single pair')
+            ->assertSee('Multi pair')
             ->assertSee('Exclude pairs')
             ->assertSee('Include CFD dividend adjustments')
             ->assertSee('Shared portfolio capital')

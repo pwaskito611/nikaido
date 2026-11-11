@@ -54,7 +54,7 @@ std::uint64_t unsigned_value(const iguana::jvalue &value,
                              std::string_view field) {
   const auto number = number_value(value, field);
   if (number < 0 || std::floor(number) != number ||
-      number > static_cast<double>(std::numeric_limits<std::uint64_t>::max())) {
+      number >= std::ldexp(1.0, std::numeric_limits<std::uint64_t>::digits)) {
     throw std::invalid_argument("API field must be an unsigned integer: " +
                                 std::string(field));
   }
@@ -81,6 +81,28 @@ std::string number(double value) {
     throw std::runtime_error("Unable to serialize native evaluation number.");
   }
   return std::string(buffer, end);
+}
+
+std::size_t buffer_size(std::uint64_t capacity) {
+  if (capacity > std::numeric_limits<std::size_t>::max()) {
+    throw std::length_error("Native evaluation response exceeds addressable memory.");
+  }
+  return static_cast<std::size_t>(capacity);
+}
+
+std::uint64_t grow_buffer(std::uint64_t current,
+                          std::uint64_t required) {
+  const auto maximum =
+      static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max());
+  if (current >= maximum) {
+    throw std::length_error("Native evaluation response exceeds addressable memory.");
+  }
+  const auto doubled = current > maximum / 2 ? maximum : current * 2;
+  const auto next = std::max(doubled, required);
+  if (next <= current || next > maximum) {
+    throw std::length_error("Native evaluation response exceeds addressable memory.");
+  }
+  return next;
 }
 
 struct Database {
@@ -138,6 +160,11 @@ std::string status_code(std::int32_t status) {
 
 EvaluationApiResult api_error(std::int32_t status,
                               std::string_view operation) {
+  if (status == NKB_STATUS_EVALUATION_WORKLOAD_LIMIT_EXCEEDED) {
+    return {status, status_code(status),
+            "Overall evaluation results exceed the 16 MiB safety limit.",
+            {}};
+  }
   return {status, status_code(status),
           "Native " + std::string(operation) + " failed with status " +
               std::to_string(status) + ".",
@@ -151,7 +178,7 @@ void throw_api_error(std::int32_t status, std::string_view operation) {
 
 template <typename Input, typename Output>
 std::int32_t execute_api(std::uint32_t operation, const Input &input,
-                         Output &output) {
+                         Output &output, std::uint64_t *output_size = nullptr) {
   NkbApiRequest request{};
   request.version = NKB_API_VERSION;
   request.module = NKB_API_MODULE_EVALUATION;
@@ -161,7 +188,11 @@ std::int32_t execute_api(std::uint32_t operation, const Input &input,
   NkbApiResponse response{};
   response.output = &output;
   response.output_capacity = sizeof(output);
-  return nikaido_execute(&request, &response);
+  const auto status = nikaido_execute(&request, &response);
+  if (output_size != nullptr) {
+    *output_size = response.output_size;
+  }
+  return status;
 }
 
 std::string evaluation_page(const iguana::jvalue &input,
@@ -197,9 +228,8 @@ std::string evaluation_page(const iguana::jvalue &input,
   native_input.selected_cluster = static_cast<std::uint32_t>(selected_cluster);
 
   std::uint64_t capacity = 8 * 1024 * 1024;
-  constexpr std::uint64_t maximum_capacity = 512 * 1024 * 1024;
   while (true) {
-    std::vector<char> json(static_cast<std::size_t>(capacity));
+    std::vector<char> json(buffer_size(capacity));
     NkbApiPersistedEvaluationPageOutput output{};
     output.json = json.data();
     output.json_capacity = capacity;
@@ -214,17 +244,123 @@ std::string evaluation_page(const iguana::jvalue &input,
     response.output_capacity = sizeof(output);
     const auto status = nikaido_execute(&request, &response);
     if (status == NKB_STATUS_OVERFLOW) {
-      if (response.output_size < capacity ||
-          response.output_size >= maximum_capacity) {
-        throw std::runtime_error("Native evaluation page exceeds the response limit.");
-      }
-      capacity = response.output_size + 1;
+      const auto required =
+          response.output_size < std::numeric_limits<std::uint64_t>::max()
+              ? response.output_size + 1
+              : response.output_size;
+      capacity = grow_buffer(capacity, required);
       continue;
     }
     if (status != NKB_STATUS_OK) {
       throw_api_error(status, "evaluation page");
     }
     return std::string(json.data(), static_cast<std::size_t>(response.output_size));
+  }
+}
+
+std::string session_evaluation_page(const iguana::jvalue &input) {
+  const auto result_json =
+      string_value(required(input, "result_json"), "result_json");
+  NkbApiSessionEvaluationPageInput native_input{
+      .result_json = result_json.c_str(),
+      .page = static_cast<std::uint32_t>(
+          unsigned_value(required(input, "page"), "page")),
+      .page_size = static_cast<std::uint32_t>(
+          unsigned_value(required(input, "page_size"), "page_size")),
+      .cluster_count = static_cast<std::uint32_t>(
+          unsigned_value(required(input, "cluster_count"), "cluster_count")),
+      .selected_cluster = static_cast<std::uint32_t>(unsigned_value(
+          required(input, "selected_cluster"), "selected_cluster")),
+  };
+  std::uint64_t capacity = 8 * 1024 * 1024;
+  while (true) {
+    std::vector<char> json(buffer_size(capacity));
+    NkbApiSessionEvaluationPageOutput output{
+        .json = json.data(),
+        .json_capacity = capacity,
+    };
+    std::uint64_t output_size{};
+    const auto status =
+        execute_api(NKB_API_OPERATION_BUILD_SESSION_EVALUATION_PAGE,
+                    native_input, output, &output_size);
+    if (status == NKB_STATUS_OVERFLOW) {
+      capacity = grow_buffer(capacity, output_size + 1);
+      continue;
+    }
+    if (status != NKB_STATUS_OK) {
+      throw_api_error(status, "session evaluation page");
+    }
+    return std::string(json.data(), static_cast<std::size_t>(output_size));
+  }
+}
+
+std::string session_stress(const iguana::jvalue &input) {
+  const auto result_json =
+      string_value(required(input, "result_json"), "result_json");
+  NkbApiSessionStressMetricsInput native_input{
+      .result_json = result_json.c_str(),
+      .stress_parameter =
+          number_value(required(input, "stress_parameter"), "stress_parameter"),
+  };
+  NkbApiSessionStressMetricsOutput output{};
+  const auto status = execute_api(
+      NKB_API_OPERATION_CALCULATE_SESSION_STRESS_METRICS, native_input, output);
+  if (status != NKB_STATUS_OK) {
+    throw_api_error(status, "session stress metrics");
+  }
+  const auto metrics_json = [](const NkbStressMetrics &metrics) {
+    std::string json = "{\"hasProfitFactor\":";
+    json += metrics.has_profit_factor == 1 ? "true" : "false";
+    json += ",\"values\":[";
+    for (std::size_t index = 0; index < std::size(metrics.values); ++index) {
+      if (index != 0) {
+        json.push_back(',');
+      }
+      json += number(metrics.values[index]);
+    }
+    json += "]}";
+    return json;
+  };
+  return "{\"baseline\":" + metrics_json(output.baseline) +
+         ",\"scenario\":" + metrics_json(output.scenario) + "}";
+}
+
+std::string session_spread_stress(const iguana::jvalue &input) {
+  const auto result_json =
+      string_value(required(input, "result_json"), "result_json");
+  auto capacity = unsigned_value(required(input, "output_capacity_limit"),
+                                 "output_capacity_limit");
+  if (capacity == 0) {
+    throw std::invalid_argument(
+        "Session spread-stress output limit is invalid.");
+  }
+  NkbApiSessionSpreadStressInput native_input{
+      .result_json = result_json.c_str(),
+      .addition_pips =
+          number_value(required(input, "addition_pips"), "addition_pips"),
+      .synthetic_spread =
+          bool_value(required(input, "synthetic"), "synthetic") ? 1 : 0,
+      .output_capacity_limit = capacity,
+  };
+  while (true) {
+    std::vector<char> json(buffer_size(capacity));
+    NkbApiSessionSpreadStressOutput output{
+        .json = json.data(),
+        .json_capacity = capacity,
+    };
+    std::uint64_t output_size{};
+    const auto status =
+        execute_api(NKB_API_OPERATION_CALCULATE_SESSION_SPREAD_STRESS,
+                    native_input, output, &output_size);
+    if (status == NKB_STATUS_OVERFLOW) {
+      capacity = grow_buffer(capacity, output_size + 1);
+      native_input.output_capacity_limit = capacity;
+      continue;
+    }
+    if (status != NKB_STATUS_OK) {
+      throw_api_error(status, "session spread stress");
+    }
+    return std::string(json.data(), static_cast<std::size_t>(output_size));
   }
 }
 
@@ -282,9 +418,9 @@ std::string persisted_spread_stress(const iguana::jvalue &input,
       string_value(required(input, "configuration_json"), "configuration_json");
   const auto market_type_name =
       string_value(required(input, "market_type_name"), "market_type_name");
-  const auto capacity = unsigned_value(
+  auto capacity = unsigned_value(
       required(input, "output_capacity_limit"), "output_capacity_limit");
-  if (capacity == 0 || capacity > 512ULL * 1024 * 1024) {
+  if (capacity == 0) {
     throw std::invalid_argument("Spread-stress output limit is invalid.");
   }
   NkbPersistedSpreadStressInput native_input{};
@@ -307,17 +443,35 @@ std::string persisted_spread_stress(const iguana::jvalue &input,
       bool_value(required(input, "synthetic"), "synthetic") ? 1 : 0;
   native_input.output_capacity_limit = capacity;
 
-  std::vector<char> json(static_cast<std::size_t>(capacity));
-  NkbPersistedSpreadStressOutput output{};
-  output.json = json.data();
-  output.json_capacity = capacity;
-  const auto status = execute_api(
-      NKB_API_OPERATION_CALCULATE_PERSISTED_SPREAD_STRESS, native_input,
-      output);
-  if (status != NKB_STATUS_OK) {
-    throw_api_error(status, "persisted spread stress");
+  while (true) {
+    std::vector<char> json(buffer_size(capacity));
+    NkbPersistedSpreadStressOutput output{};
+    output.json = json.data();
+    output.json_capacity = capacity;
+    NkbApiRequest request{};
+    request.version = NKB_API_VERSION;
+    request.module = NKB_API_MODULE_EVALUATION;
+    request.operation = NKB_API_OPERATION_CALCULATE_PERSISTED_SPREAD_STRESS;
+    request.input = &native_input;
+    request.input_size = sizeof(native_input);
+    NkbApiResponse response{};
+    response.output = &output;
+    response.output_capacity = sizeof(output);
+    const auto status = nikaido_execute(&request, &response);
+    if (status == NKB_STATUS_OVERFLOW) {
+      const auto required =
+          response.output_size < std::numeric_limits<std::uint64_t>::max()
+              ? response.output_size + 1
+              : response.output_size;
+      capacity = grow_buffer(capacity, required);
+      native_input.output_capacity_limit = capacity;
+      continue;
+    }
+    if (status != NKB_STATUS_OK) {
+      throw_api_error(status, "persisted spread stress");
+    }
+    return std::string(json.data());
   }
-  return std::string(json.data());
 }
 
 std::string persisted_monte_carlo(const iguana::jvalue &input,
@@ -327,7 +481,7 @@ std::string persisted_monte_carlo(const iguana::jvalue &input,
       unsigned_value(required(input, "pair_run_id"), "pair_run_id");
   const auto simulation_count =
       unsigned_value(required(input, "simulation_count"), "simulation_count");
-  if (simulation_count == 0 || simulation_count > 10000) {
+  if (simulation_count == 0) {
     throw std::invalid_argument("Monte Carlo simulation count is out of range.");
   }
   const auto trades_per_simulation = unsigned_value(
@@ -355,6 +509,9 @@ std::string persisted_monte_carlo(const iguana::jvalue &input,
                              "market_type_name")
               : std::string{};
 
+  if (simulation_count > std::vector<NkbMonteCarloResult>{}.max_size()) {
+    throw std::length_error("Monte Carlo result count exceeds addressable memory.");
+  }
   std::vector<NkbMonteCarloResult> results(
       static_cast<std::size_t>(simulation_count));
   NkbPersistedMonteCarloOutput output{};
@@ -577,11 +734,14 @@ std::string monte_carlo(const iguana::jvalue &input) {
       number_value(required(input, "initial_capital"), "initial_capital");
   const auto random_seed =
       unsigned_value(required(input, "random_seed"), "random_seed");
-  if (simulation_count == 0 || simulation_count > 10000 || method > 1 ||
+  if (simulation_count == 0 || method > 1 ||
       risk_model > 1 || random_seed > std::numeric_limits<std::uint32_t>::max()) {
     throw std::invalid_argument("Monte Carlo options are out of range.");
   }
 
+  if (simulation_count > std::vector<NkbMonteCarloResult>{}.max_size()) {
+    throw std::length_error("Monte Carlo result count exceeds addressable memory.");
+  }
   std::vector<NkbMonteCarloResult> results(
       static_cast<std::size_t>(simulation_count));
   NkbApiMonteCarloInput native_input{};
@@ -638,7 +798,16 @@ EvaluationApiResult run_evaluation_api(const iguana::jvalue &root) {
     if (operation == "monte_carlo") {
       return {NKB_STATUS_OK, "ok", {}, monte_carlo(input)};
     }
-    const Database database(input);
+    if (operation == "session_evaluation_page") {
+      return {NKB_STATUS_OK, "ok", {}, session_evaluation_page(input)};
+    }
+    if (operation == "session_stress") {
+      return {NKB_STATUS_OK, "ok", {}, session_stress(input)};
+    }
+    if (operation == "session_spread_stress") {
+      return {NKB_STATUS_OK, "ok", {}, session_spread_stress(input)};
+    }
+    const Database database(root);
     if (operation == "evaluation_page") {
       return {NKB_STATUS_OK, "ok", {}, evaluation_page(input, database)};
     }
@@ -660,6 +829,9 @@ EvaluationApiResult run_evaluation_api(const iguana::jvalue &root) {
             {}};
   } catch (const ApiFailure &exception) {
     return {exception.status, status_code(exception.status), exception.what(), {}};
+  } catch (const std::bad_alloc &) {
+    return {NKB_STATUS_INTERNAL_ERROR, "resource_exhausted",
+            "Native evaluation could not allocate the required resources.", {}};
   } catch (const std::exception &exception) {
     return {NKB_STATUS_INVALID_ARGUMENT, "invalid_configuration",
             exception.what(), {}};

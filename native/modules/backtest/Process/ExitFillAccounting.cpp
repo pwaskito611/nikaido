@@ -51,7 +51,7 @@ std::expected<NkbBacktestExitFillResult, ExitFillAccountingError>
 record_exit_fill(const NkbBacktestExitFillInput &input,
                  const double *trade_costs, std::uint64_t trade_cost_count) {
   if ((trade_cost_count > 0 && trade_costs == nullptr) ||
-      trade_cost_count > 1024 || !std::isfinite(input.quantity) ||
+      !std::isfinite(input.quantity) ||
       input.quantity <= 0.0 || !std::isfinite(input.remaining_position_size) ||
       input.remaining_position_size < 0.0 ||
       !std::isfinite(input.closed_position_size) ||

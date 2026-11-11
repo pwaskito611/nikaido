@@ -153,13 +153,13 @@ class PrepareBacktestEvaluationPageActionTest extends TestCase
         );
 
         $this->assertSame(1, $page['openedOrderCount']);
-        $this->assertCount(2, $page['rejectedOrders']);
+        $this->assertSame(2, $page['rejectedOrderCount']);
+        $this->assertCount(0, $page['rejectedOrders']);
         $this->assertSame(1, $page['engineRejectedOrderCount']);
         $this->assertSame(1, $page['sharedRejectedOrderCount']);
         $this->assertTrue($page['spreadStressTest']['synthetic']);
-        $this->assertSame('insufficient_shared_initial_margin', $page['rejectedOrders'][0]['reason']);
-        $this->assertSame('below_minimum_quantity', $page['rejectedOrders'][1]['reason']);
-        $this->assertCount(1, $page['orders']);
+        $this->assertCount(0, $page['orders']);
+        $this->assertSame(1, $page['orderPaginator']->total());
         $this->assertSame(1, $page['closedOrderCount']);
         $this->assertSame(['commission' => 2.5, 'exchange_fee' => 1.25], $page['tradeCostTotals']);
         $this->assertSame(3.75, $page['totalAdditionalTradeCosts']);
@@ -177,8 +177,6 @@ class PrepareBacktestEvaluationPageActionTest extends TestCase
         $this->withViewErrors([])
             ->view('workbench.tests.results', $pageForView)
             ->assertSee('Rejected orders')
-            ->assertSee('insufficient shared initial margin')
-            ->assertSee('below minimum quantity')
             ->assertSee('Spread Stress Test')
             ->assertSee('synthetic mode enabled');
     }

@@ -12,6 +12,9 @@
 #include "modules/evaluation/Action/RunMonteCarloAction.hpp"
 #include "modules/evaluation/Action/RunPersistedMonteCarloAction.hpp"
 #include "modules/evaluation/Action/RunPersistedOverallMonteCarloAction.hpp"
+#include "modules/evaluation/Action/BuildSessionEvaluationPageAction.hpp"
+#include "modules/evaluation/Action/CalculateSessionSpreadStressAction.hpp"
+#include "modules/evaluation/Action/CalculateSessionStressMetricsAction.hpp"
 
 namespace nikaido::api {
 
@@ -72,6 +75,20 @@ std::int32_t dispatch(const NkbApiRequest &request, NkbApiResponse &response) {
   if (request.module == NKB_API_MODULE_EVALUATION &&
       request.operation == NKB_API_OPERATION_LOAD_PERSISTED_EVALUATION_PAGE) {
     return evaluation::load_persisted_evaluation_page_action(request, response);
+  }
+  if (request.module == NKB_API_MODULE_EVALUATION &&
+      request.operation == NKB_API_OPERATION_BUILD_SESSION_EVALUATION_PAGE) {
+    return evaluation::build_session_evaluation_page_action(request, response);
+  }
+  if (request.module == NKB_API_MODULE_EVALUATION &&
+      request.operation == NKB_API_OPERATION_CALCULATE_SESSION_STRESS_METRICS) {
+    return evaluation::calculate_session_stress_metrics_action(request,
+                                                               response);
+  }
+  if (request.module == NKB_API_MODULE_EVALUATION &&
+      request.operation == NKB_API_OPERATION_CALCULATE_SESSION_SPREAD_STRESS) {
+    return evaluation::calculate_session_spread_stress_action(request,
+                                                              response);
   }
   return NKB_STATUS_UNSUPPORTED_VALUE;
 }

@@ -183,22 +183,14 @@ int main() {
              final_equity_histogram, drawdown_histogram) ==
          NKB_STATUS_INVALID_ARGUMENT);
 
-  std::string oversized_result =
-      R"({"pair_runs":[{"result":{"order_history":[)";
-  for (std::size_t index = 0; index < 1001; ++index) {
-    if (index != 0) {
-      oversized_result += ',';
-    }
-    oversized_result +=
-        R"({"close_date":"2026-10-12","profit_loss":1})";
-  }
-  oversized_result += "]}}]}";
+  std::vector<NkbMonteCarloResult> large_simulation_results(10001);
   assert(nikaido::evaluation::monte_carlo_from_persisted_result(
-             oversized_result, 10000, 0, trades_per_simulation,
+             persisted_results, large_simulation_results.size(), 1,
+             trades_per_simulation,
              NKB_MONTE_CARLO_BOOTSTRAP, NKB_MONTE_CARLO_FIXED_PL, 1000.0,
-             20.0, 7, monte_carlo_results, monte_carlo_summary,
+             20.0, 7, large_simulation_results.data(), monte_carlo_summary,
              final_equity_histogram, drawdown_histogram) ==
-         NKB_STATUS_EVALUATION_WORKLOAD_LIMIT_EXCEEDED);
+         NKB_STATUS_OK);
 
   constexpr auto stress_result =
       R"({"pair_runs":[{"result":{"pair":"EUR/USD","initial_capital":1000,"execution_config":{"slippage_enabled":false},"order_history":[{"signal":"long","entry_price":100,"stop_loss":90,"position_size":1,"pnl_multiplier":1,"close_date":"2026-10-12","close_reason":"take_profit","close_price":110,"profit_loss":10,"adverse_extreme":{"price":105},"portfolio_entry_rejected":false}]}}]})";
@@ -294,6 +286,15 @@ int main() {
   assert(std::abs(stress_output.scenario.values[0] - -10.01) < 1e-10);
   assert(stress_output.scenario.values[5] == 1.0);
   assert(stress_output.scenario.values[7] == 0.0);
+  iguana::jvalue stress_evaluation;
+  iguana::parse(stress_evaluation, std::string_view(jpy_stress_result));
+  NkbPersistedStressMetricsOutput direct_stress_output{};
+  assert(nikaido::evaluation::
+             calculate_persisted_fluctuation_stress_metrics_from_value(
+                 stress_evaluation, 5.0, direct_stress_output) ==
+         NKB_STATUS_OK);
+  assert(direct_stress_output.scenario.values[0] ==
+         stress_output.scenario.values[0]);
 
   return 0;
 }

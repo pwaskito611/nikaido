@@ -1,4 +1,5 @@
 #include "FluctuationStressMetrics.hpp"
+#include "shared/json/SimdJsonParser.hpp"
 
 #include <iguana/json_reader.hpp>
 
@@ -14,8 +15,6 @@ namespace nikaido::evaluation {
 namespace {
 
 constexpr std::size_t metric_count = 25;
-constexpr std::size_t max_items = 100'000'000;
-
 struct Trade {
   double entry_price{};
   double stop_loss{};
@@ -281,39 +280,42 @@ Metrics calculate_metrics(const std::vector<Trade> &trades,
 std::int32_t calculate_persisted_fluctuation_stress_metrics(
     std::string_view result_json, double stress_parameter,
     NkbPersistedStressMetricsOutput &output) {
+  iguana::jvalue envelope;
+  if (!result_json.empty()) {
+    envelope = nikaido::json::parse_persisted_json(result_json);
+  }
+  return calculate_persisted_fluctuation_stress_metrics_from_value(
+      envelope, stress_parameter, output);
+}
+
+std::int32_t calculate_persisted_fluctuation_stress_metrics_from_value(
+    const iguana::jvalue &evaluation, double stress_parameter,
+    NkbPersistedStressMetricsOutput &output) {
   output = {};
-  if (result_json.empty() || !std::isfinite(stress_parameter) ||
+  if (!evaluation.is_object() || !std::isfinite(stress_parameter) ||
       stress_parameter < 0.0) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }
-  iguana::jvalue envelope;
-  iguana::parse(envelope, result_json);
-  iguana::jvalue normalized = envelope;
-  if (member(normalized, "pair_runs") == nullptr) {
-    const auto *overall_result = member(normalized, "result");
-    if (overall_result == nullptr || !overall_result->is_object()) {
+  const iguana::jvalue *result = nullptr;
+  if (const auto *pair_runs_value = member(evaluation, "pair_runs");
+      pair_runs_value != nullptr) {
+    if (!pair_runs_value->is_array()) {
       return NKB_STATUS_INVALID_VALUE;
     }
-    iguana::jobject pair_record;
-    pair_record.emplace("result", *overall_result);
-    iguana::jarray pair_records;
-    pair_records.emplace_back(std::move(pair_record));
-    iguana::jobject pair_envelope;
-    pair_envelope.emplace("pair_runs", std::move(pair_records));
-    normalized = iguana::jvalue(std::move(pair_envelope));
+    const auto &pair_runs = std::get<iguana::jarray>(*pair_runs_value);
+    if (pair_runs.size() != 1) {
+      return NKB_STATUS_INVALID_VALUE;
+    }
+    result = member(pair_runs.front(), "result");
+  } else {
+    result = member(evaluation, "result");
   }
-  const auto *pair_runs_value = member(normalized, "pair_runs");
-  if (pair_runs_value == nullptr || !pair_runs_value->is_array()) {
+  if (result == nullptr || !result->is_object()) {
     return NKB_STATUS_INVALID_VALUE;
   }
-  const auto &pair_runs = pair_runs_value->get<iguana::jarray>();
-  if (pair_runs.size() != 1) {
-    return NKB_STATUS_INVALID_VALUE;
-  }
-  const auto *result = member(pair_runs.front(), "result");
   double initial_capital{};
-  if (result == nullptr || !required_number(*result, "initial_capital",
-                                            initial_capital) ||
+  if (result == nullptr ||
+      !required_number(*result, "initial_capital", initial_capital) ||
       initial_capital <= 0.0) {
     return NKB_STATUS_INVALID_VALUE;
   }
@@ -364,9 +366,6 @@ std::int32_t calculate_persisted_fluctuation_stress_metrics(
   const auto fallback_quote = quote_from_pair(result_pair);
 
   const auto &orders = orders_value->get<iguana::jarray>();
-  if (orders.size() > max_items) {
-    return NKB_STATUS_OVERFLOW;
-  }
   std::vector<Trade> baseline_trades;
   std::vector<Trade> scenario_trades;
   baseline_trades.reserve(orders.size());

@@ -5,11 +5,8 @@ declare(strict_types=1);
 namespace App\Feature\CashFlows\Repository;
 
 use App\Feature\CashFlows\Model\MarketPairCashFlow;
-use DateTimeInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
-use Nikaido\Strategy\Models\CashFlowDataCollection;
-use Nikaido\Strategy\Models\CashFlowEventData;
 
 class MarketPairCashFlowRepository
 {
@@ -108,43 +105,5 @@ class MarketPairCashFlowRepository
     public function hasForMarketPair(int $marketPairId): bool
     {
         return MarketPairCashFlow::query()->where('market_pair_id', $marketPairId)->exists();
-    }
-
-    public function forBacktest(
-        int $marketPairId,
-        DateTimeInterface $from,
-        DateTimeInterface $to,
-    ): CashFlowDataCollection {
-        $events = MarketPairCashFlow::query()
-            ->where('market_pair_id', $marketPairId)
-            ->where('event_type', 'dividend_adjustment')
-            ->whereNotNull('ex_date')
-            ->whereBetween('ex_date', [$from, $to])
-            ->where('available_at', '<=', $to)
-            ->where('status', '!=', 'cancelled')
-            ->orderBy('ex_date')
-            ->orderBy('id')
-            ->get();
-
-        return new CashFlowDataCollection($events->map(
-            static fn (MarketPairCashFlow $event): CashFlowEventData => new CashFlowEventData(
-                id: (int) $event->id,
-                eventType: $event->event_type,
-                amountPerUnit: (float) $event->amount_per_unit,
-                availableAt: \DateTimeImmutable::createFromInterface($event->available_at),
-                announcedAt: $event->announced_at === null
-                    ? null
-                    : \DateTimeImmutable::createFromInterface($event->announced_at),
-                exDate: \DateTimeImmutable::createFromInterface($event->ex_date),
-                recordDate: $event->record_date === null
-                    ? null
-                    : \DateTimeImmutable::createFromInterface($event->record_date),
-                payableAt: $event->payable_at === null
-                    ? null
-                    : \DateTimeImmutable::createFromInterface($event->payable_at),
-                status: $event->status,
-                source: $event->source,
-            ),
-        )->all());
     }
 }

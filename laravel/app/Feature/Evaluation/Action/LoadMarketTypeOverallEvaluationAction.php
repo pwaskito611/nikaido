@@ -23,8 +23,6 @@ class LoadMarketTypeOverallEvaluationAction
     public function execute(
         int $runId,
         int $page = 1,
-        ?int $clusterCount = null,
-        int $selectedCluster = 1,
     ): array {
         $overall = $this->loadOverallResult->execute($runId);
         try {
@@ -33,8 +31,8 @@ class LoadMarketTypeOverallEvaluationAction
                 'pair_run_id' => 0,
                 'page' => $page,
                 'page_size' => 10,
-                'cluster_count' => $clusterCount ?? 0,
-                'selected_cluster' => $clusterCount === null ? 1 : $selectedCluster,
+                'cluster_count' => 0,
+                'selected_cluster' => 1,
                 'configuration_json' => json_encode(
                     $overall['run']->configuration,
                     JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION,

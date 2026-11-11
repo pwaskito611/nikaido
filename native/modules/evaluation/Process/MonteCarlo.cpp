@@ -2,6 +2,7 @@
 
 #include "nikaido_native.h"
 #include "modules/evaluation/Process/OverallEvaluation.hpp"
+#include "shared/json/SimdJsonParser.hpp"
 
 #include <iguana/json_reader.hpp>
 
@@ -16,9 +17,6 @@
 
 namespace nikaido::evaluation {
 namespace {
-
-constexpr std::uint64_t max_items = 100'000'000;
-constexpr std::uint64_t max_persisted_simulated_trades = 10'000'000;
 
 bool finite(double value) noexcept { return std::isfinite(value); }
 
@@ -97,10 +95,6 @@ std::int32_t monte_carlo_from_orders(
     NkbMonteCarloResult *output, NkbMonteCarloSummary &summary,
     NkbMonteCarloHistogramBin *final_equity_histogram,
     NkbMonteCarloHistogramBin *maximum_drawdown_percent_histogram) {
-  if (orders.size() > max_items) {
-    return NKB_STATUS_OVERFLOW;
-  }
-
   std::vector<double> profit_loss;
   std::vector<double> capital_at_open;
   profit_loss.reserve(orders.size());
@@ -131,10 +125,6 @@ std::int32_t monte_carlo_from_orders(
       requested_trades_per_simulation == 0
           ? static_cast<std::uint64_t>(profit_loss.size())
           : requested_trades_per_simulation;
-  if (simulation_count >
-      max_persisted_simulated_trades / actual_trades_per_simulation) {
-    return NKB_STATUS_EVALUATION_WORKLOAD_LIMIT_EXCEEDED;
-  }
   if (method == NKB_MONTE_CARLO_SHUFFLE &&
       actual_trades_per_simulation != profit_loss.size()) {
     return NKB_STATUS_INVALID_ARGUMENT;
@@ -216,10 +206,7 @@ monte_carlo(const double *profit_loss, const double *capital_at_open,
             std::int32_t risk_model, double initial_capital,
             std::uint32_t random_seed, NkbMonteCarloResult *output) {
   if (profit_loss == nullptr || output == nullptr || trade_count == 0 ||
-      trade_count > max_items || simulation_count == 0 ||
-      simulation_count > max_items || trades_per_simulation == 0 ||
-      trades_per_simulation > max_items ||
-      simulation_count > max_items / trades_per_simulation ||
+      simulation_count == 0 || trades_per_simulation == 0 ||
       !finite(initial_capital) || initial_capital <= 0.0 ||
       (method != NKB_MONTE_CARLO_SHUFFLE &&
        method != NKB_MONTE_CARLO_BOOTSTRAP) ||
@@ -230,6 +217,9 @@ monte_carlo(const double *profit_loss, const double *capital_at_open,
       (risk_model == NKB_MONTE_CARLO_COMPOUNDED_RETURN &&
        capital_at_open == nullptr)) {
     return NKB_STATUS_INVALID_ARGUMENT;
+  }
+  if (trade_count > std::vector<std::uint64_t>{}.max_size()) {
+    return NKB_STATUS_OVERFLOW;
   }
 
   for (std::uint64_t index = 0; index < trade_count; ++index) {
@@ -305,15 +295,14 @@ std::int32_t monte_carlo_from_persisted_result(
       maximum_drawdown_percent_histogram == nullptr) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }
-  if (simulation_count == 0 || simulation_count > 10'000 ||
-      requested_trades_per_simulation > 10'000 ||
+  if (simulation_count == 0 ||
       !finite(drawdown_threshold_percent) || drawdown_threshold_percent < 0.0 ||
       drawdown_threshold_percent > 100.0) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }
 
   iguana::jvalue envelope;
-  iguana::parse(envelope, result_json);
+  envelope = nikaido::json::parse_persisted_json(result_json);
   const auto *pair_runs_value = member(envelope, "pair_runs");
   if (pair_runs_value == nullptr || !pair_runs_value->is_array()) {
     return NKB_STATUS_INVALID_VALUE;
@@ -353,8 +342,7 @@ std::int32_t monte_carlo_from_persisted_overall_result(
       maximum_drawdown_percent_histogram == nullptr) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }
-  if (simulation_count == 0 || simulation_count > 10'000 ||
-      requested_trades_per_simulation > 10'000 ||
+  if (simulation_count == 0 ||
       !finite(drawdown_threshold_percent) || drawdown_threshold_percent < 0.0 ||
       drawdown_threshold_percent > 100.0) {
     return NKB_STATUS_INVALID_ARGUMENT;
@@ -364,7 +352,7 @@ std::int32_t monte_carlo_from_persisted_overall_result(
       std::string(persisted_results_json), configuration_json,
       market_type_name);
   iguana::jvalue envelope;
-  iguana::parse(envelope, combined);
+  envelope = nikaido::json::parse_persisted_json(combined);
   const auto *result = member(envelope, "result");
   const auto *orders_value =
       result == nullptr ? nullptr : member(*result, "order_history");

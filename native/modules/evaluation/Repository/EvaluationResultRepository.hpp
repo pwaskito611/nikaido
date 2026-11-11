@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -36,9 +37,10 @@ template <typename Database> class EvaluationResultRepository {
 public:
   explicit EvaluationResultRepository(
       ormpp::dbng<Database> &database,
-      std::size_t maximum_json_bytes = 16U * 1024U * 1024U);
+      std::size_t maximum_json_bytes = std::numeric_limits<std::size_t>::max());
 
-  std::string load(std::uint64_t run_id, std::uint64_t pair_run_id = 0) const;
+  std::string load(std::uint64_t run_id, std::uint64_t pair_run_id = 0,
+                   bool include_decisions = true) const;
 
 private:
   ormpp::dbng<Database> &database_;

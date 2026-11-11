@@ -13,19 +13,16 @@ source layout.
 
 The native C++ modules follow feature-first slicing with layers inside each
 feature. [`native/modules/backtest/`](../../native/modules/backtest/) owns
-backtest computations, [`native/modules/events-runner/`](../../native/modules/events-runner/)
-iterates prepared events and carries strategy state, and
+backtest computations and strategy-event iteration, while
 [`native/modules/evaluation/`](../../native/modules/evaluation/) owns the
 Monte Carlo kernel; broader evaluation workflows remain in Laravel. Shared primitives live under
 [`native/shared/`](../../native/shared/) and the versioned C ABI integration
 lives under [`native/platform/ffi/`](../../native/platform/ffi/).
 Shared CMake settings live under [`native/cmake/`](../../native/cmake/), and
 vendored dependencies live under [`native/third-party/`](../../native/third-party/).
-[`src/main.cpp`](../../src/main.cpp) calculates one strategy event. The event
-runner currently has a batch
-API but is not connected to production because the existing PHP simulator
-updates capital between decisions; moving the loop before that simulator would
-change entry sizing.
+[`src/main.cpp`](../../src/main.cpp) calculates one strategy event, and the
+native backtest runtime advances events while maintaining order and capital
+state.
 
 Laravel's bootstrap, configuration, routes, database resources, public entry
 point, views, runtime storage, and PHPUnit suites live under `laravel/`.
@@ -92,10 +89,10 @@ that every operation must pass through every type of component.
   code; they are not universal wrappers around every input.
 - **Processes and Rules** occur primarily in Backtest and Evaluation.
   Laravel Backtest Processes handle portfolio capital synchronization;
-  Evaluation Processes handle session-only cluster analysis and evaluation
-  presentation. Native modules own pair simulation, persisted evaluation,
-  Monte Carlo, and persisted stress tests. The Backtest Rules area includes
-  trading-schedule policy.
+  Evaluation Actions and Processes validate inputs and adapt native results
+  into presentation DTOs. Native modules own pair simulation, session and
+  persisted evaluation pages, cluster analysis, Monte Carlo, and stress
+  calculations. The Backtest Rules area includes trading-schedule policy.
 - **Jobs** are Laravel queue jobs. The implemented market-type pair job
   calls an Action and records success/failure for one persisted pair run.
 - **Execution helpers** under `Backtest/Execution/` implement execution

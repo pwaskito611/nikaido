@@ -26,8 +26,8 @@ class BacktestResultsRequest extends FormRequest
         if ($this->boolean('monte_carlo')) {
             $rules += [
                 'monte_carlo' => ['accepted'],
-                'simulation_count' => ['required', 'integer', 'between:1,10000'],
-                'trades_per_simulation' => ['nullable', 'integer', 'between:1,10000'],
+                'simulation_count' => ['required', 'integer', 'min:1'],
+                'trades_per_simulation' => ['nullable', 'integer', 'min:1'],
                 'method' => ['required', 'in:shuffle,bootstrap'],
                 'mc_initial_capital' => ['required', 'numeric', 'gt:0'],
                 'random_seed' => ['nullable', 'integer', 'between:0,2147483647'],

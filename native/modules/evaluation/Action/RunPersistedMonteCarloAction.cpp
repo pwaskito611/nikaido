@@ -25,7 +25,7 @@ std::int32_t run_persisted_monte_carlo_action(const NkbApiRequest &request,
       input.password == nullptr || input.database == nullptr ||
       input.run_id == 0 || input.pair_run_id == 0 || input.port == 0 ||
       input.port > 65535 || input.simulation_count == 0 ||
-      input.simulation_count > 10000 || output.results == nullptr ||
+      output.results == nullptr ||
       output.result_capacity < input.simulation_count ||
       !std::isfinite(input.drawdown_threshold_percent) ||
       input.drawdown_threshold_percent < 0.0 ||
@@ -42,7 +42,8 @@ std::int32_t run_persisted_monte_carlo_action(const NkbApiRequest &request,
   const repository::EvaluationResultRepository result_repository(database);
   std::string json;
   try {
-    json = result_repository.load(input.run_id, input.pair_run_id);
+    json = result_repository.load(
+        input.run_id, input.pair_run_id, input.pair_run_id != 0);
   } catch (const repository::NoEvaluationResults &) {
     return NKB_STATUS_NO_EVALUATION_RESULTS;
   }

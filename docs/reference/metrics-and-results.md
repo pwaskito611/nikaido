@@ -1,7 +1,7 @@
 # Metrics and results
 
 This page documents the result structures exposed by the current single-pair
-API, Workbench flow, and persisted market-type runs. It complements
+API and persisted Workbench runs. It complements
 [Performance metrics](../features/performance-metrics.md), which is the
 canonical reference for metric formulas and edge cases.
 The request and persistence paths that produce these structures are shown in
@@ -74,28 +74,26 @@ It does not include the ordinary analysis metrics listed below.
 
 ## Workbench and persisted result shapes
 
-For a synchronous single-pair Workbench run, the controller stores an array in
-the Laravel session under `backtestResult`. Its keys are:
+Workbench single-pair and market-type runs are persisted in the same parent-run
+and pair-run tables. A single-pair run creates one pair-run; a market-type run
+creates one row per eligible pair. Each successful pair-run stores a JSON
+`result` snapshot whose keys are:
 
 `pair`, `timeframe`, `from`, `to`, `initial_capital`, `quantity_unit`,
 `units_per_lot`, `quantity_multiplier`, `ending_capital`, `results`,
 `order_history`, and `execution_config`.
 
-`results` contains serialized decision records and `order_history` contains
-serialized position-level orders. The result is session state, not a durable
-backtest-results database row.
-
-Market-type runs are persisted. The parent run stores its input
-`configuration`, status/timing, and pair count. Each pair-run row stores status,
+The parent run stores its input `configuration`, status/timing, and pair count.
+Each pair-run row stores status,
 timing, an optional JSON `result` snapshot, and an optional failure message.
 The JSON result has the same configured-pair keys above. For shared-capital
 runs, the combined overall result can add pair and portfolio-allocation data;
 see [Shared capital](../features/shared-capital.md) and
 [Multi-pair backtesting](../features/multi-pair-backtesting.md).
 
-The Workbench results page computes its analysis when the page is requested;
-stress and Monte Carlo outputs are optional analysis results rather than
-additional fields in the original single-pair API response. See
+The Workbench evaluation page analyzes the persisted pair result(s) when the
+page is requested; stress and Monte Carlo outputs are optional analysis results
+rather than fields in the original single-pair API response. See
 [Robustness analysis](../features/robustness-analysis.md).
 
 ## Workbench analysis values
@@ -123,7 +121,8 @@ their formulas.
 See [Performance metrics](../features/performance-metrics.md) for formulas,
 units, and edge cases. Result construction and analysis are covered by
 [`ConfiguredPairBacktestResult`](../../laravel/app/Feature/Backtest/Data/ConfiguredPairBacktestResult.php),
-[`SpecificPairTestResultResource`](../../laravel/app/Feature/Backtest/Resource/SpecificPairTestResultResource.php),
+[`NativeEngine`](../../laravel/app/Platform/Native/NativeEngine.php) and
+[`RunSpecificPairBacktestAction`](../../laravel/app/Feature/Backtest/Action/RunSpecificPairBacktestAction.php),
 [`EvaluationController`](../../laravel/app/Feature/Evaluation/Controller/EvaluationController.php),
 and focused tests including
 [`SpecificPairTestRequestTest`](../../laravel/tests/Feature/SpecificPairTestRequestTest.php).

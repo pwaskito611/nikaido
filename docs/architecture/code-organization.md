@@ -91,23 +91,20 @@ that every operation must pass through every type of component.
   extensively in Backtest and Evaluation and in pair definition/market-data
   code; they are not universal wrappers around every input.
 - **Processes and Rules** occur primarily in Backtest and Evaluation.
-  Backtest Processes contain pair simulation and portfolio capital
-  synchronization; Evaluation Processes contain cluster analysis, Monte
-  Carlo, and stress testing. The Backtest Rules area includes trading-schedule
-  policy. The principal
-  [`SpecificPairBacktestProcess`](../../laravel/app/Feature/Backtest/Process/SpecificPairBacktestProcess.php)
-  receives prepared candle input rather than performing an HTTP request or
-  repository query.
+  Laravel Backtest Processes handle portfolio capital synchronization;
+  Evaluation Processes handle session-only cluster analysis and evaluation
+  presentation. Native modules own pair simulation, persisted evaluation,
+  Monte Carlo, and persisted stress tests. The Backtest Rules area includes
+  trading-schedule policy.
 - **Jobs** are Laravel queue jobs. The implemented market-type pair job
   calls an Action and records success/failure for one persisted pair run.
 - **Execution helpers** under `Backtest/Execution/` implement execution
   mechanics such as fixed slippage and partial fills, called by the
   simulation process.
-- **Strategy bridge**: [`Strategy`](../../laravel/app/Platform/Strategy/Strategy.php)
-  is the Laravel adapter used by the Backtest process. It calls the native
-  strategy entry point through the versioned FFI ABI. Strategy decisions and
-  C++ domain state are implemented in `src/main.cpp` and `src/Strategy/`;
-  Laravel-side PHP DTOs are transport contracts only.
+- **Strategy plugin**: the standalone native engine loads the selected plugin
+  and calls the strategy entry point in `src/main.cpp`. Strategy decisions and
+  C++ domain state remain in `src/Strategy/`; Laravel invokes the engine
+  through the versioned JSON CLI contract.
 - **External market-data feed** enters through the authenticated push API in
   the DataImport feature. The Workbench issues a temporary bearer token for a
   selected pair and timeframe; a client is responsible for retrieving and

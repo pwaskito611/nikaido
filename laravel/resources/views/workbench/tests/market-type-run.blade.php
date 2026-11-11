@@ -1,11 +1,11 @@
 @extends('workbench.layout')
 
-@section('title', 'Parallel backtest run')
+@section('title', 'Backtest run')
 
 @section('content')
     <div class="page-heading">
         <div>
-            <span class="eyebrow">PARALLEL BACKTEST / RUN #{{ $run->id }}</span>
+            <span class="eyebrow">BACKTEST / RUN #{{ $run->id }}</span>
             <h1>{{ $run->market_type_name }}</h1>
             <p>{{ $run->configuration['timeframe_name'] }} <span class="result-separator">/</span> {{ $run->configuration['from'] }} — {{ $run->configuration['to'] }}</p>
         </div>
@@ -20,7 +20,7 @@
     <section class="data-panel results-panel">
         <div class="panel-top">
             <div><span class="eyebrow">EXECUTION STATUS</span><h2>{{ str_replace('_', ' ', strtoupper($run->status)) }}</h2></div>
-            <span class="record-count">{{ $run->total_pairs }} PAIRS</span>
+            <span class="record-count">{{ $run->total_pairs }} {{ $run->total_pairs === 1 ? 'PAIR' : 'PAIRS' }}</span>
         </div>
         <div class="metric-grid">
             @foreach (['pending' => 'PENDING', 'running' => 'RUNNING', 'succeeded' => 'SUCCEEDED', 'failed' => 'FAILED'] as $key => $label)
@@ -29,7 +29,7 @@
         </div>
         @if ($counts['pending'] > 0 && $counts['running'] === 0)
             <div class="notice notice-error">
-                No pair is running while jobs are pending. A queue worker must be running to process this parallel backtest.
+                No pair is running while jobs are pending. A queue worker must be running to process this backtest.
                 From the project root, run <code>php artisan queue:work --tries=1 --timeout=0</code> and keep it open,
                 or start the development server and worker together with <code>php artisan nikaido:start</code>.
             </div>

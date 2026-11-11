@@ -247,4 +247,19 @@ class MarketPairRepository
             ->orderBy('id')
             ->lazyById(250));
     }
+
+    public function eligibleForSpecificPairBacktest(
+        int $pairId,
+        int $timeframeTypeId,
+        string $from,
+        string $to,
+    ): ?MarketPair {
+        return $this->model->newQuery()
+            ->whereKey($pairId)
+            ->whereHas('prices', static function ($query) use ($timeframeTypeId, $from, $to): void {
+                $query->where('timeframe_type_id', $timeframeTypeId)
+                    ->whereBetween('price_date', [$from, $to]);
+            })
+            ->first(['id', 'base', 'quote', 'market_type_id']);
+    }
 }

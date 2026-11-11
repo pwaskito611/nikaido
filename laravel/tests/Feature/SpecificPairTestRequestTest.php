@@ -6,18 +6,11 @@ namespace Tests\Feature;
 
 use App\Feature\Backtest\Action\RunSpecificPairBacktestAction;
 use App\Feature\Backtest\Config\SpecificPairTestConfig;
-use App\Feature\Backtest\Data\BacktestDecision;
-use App\Feature\Backtest\Data\BacktestExecutionConfiguration;
-use App\Feature\Backtest\Data\SpecificPairBacktestResult;
 use App\Feature\MarketPairs\Model\MarketPair;
-use App\Feature\MarketPrice\Model\MarketPrice;
 use App\Feature\MarketTypes\Model\MarketType;
 use App\Feature\Timeframes\Model\TimeframeType;
-use Exact\Collection\Vec;
-use Exact\Type\Option\Option;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Mockery;
-use Nikaido\Strategy\Enums\StrategySignal;
 use Tests\TestCase;
 
 class SpecificPairTestRequestTest extends TestCase
@@ -37,7 +30,7 @@ class SpecificPairTestRequestTest extends TestCase
                     && $config->slippage->mode->value === 'dynamic'
                     && $config->partialFill->mode->value === 'volume',
             ))
-            ->andReturnUsing(fn (SpecificPairTestConfig $config): SpecificPairBacktestResult => $this->resultFor($config));
+            ->andReturn($this->nativeResponse());
         $this->app->instance(RunSpecificPairBacktestAction::class, $action);
 
         $this->postJson('/api/engine/specific-pair-test', [
@@ -65,13 +58,15 @@ class SpecificPairTestRequestTest extends TestCase
             'execution_volume_period' => 'candle',
         ])
             ->assertOk()
-            ->assertJsonCount(7, 'data')
-            ->assertJsonPath('data.0.signal', 'none')
-            ->assertJsonPath('execution_config.slippage_mode', 'dynamic')
-            ->assertJsonPath('execution_config.slippage_direction', 'random')
-            ->assertJsonPath('execution_config.partial_fill_mode', 'volume')
-            ->assertJsonPath('execution_config.include_cash_flows', true)
-            ->assertJsonPath('order_history', []);
+            ->assertJsonPath('schema_version', 1)
+            ->assertJsonPath('status', 'completed')
+            ->assertJsonCount(7, 'result.results')
+            ->assertJsonPath('result.results.0.signal', 'none')
+            ->assertJsonPath('result.execution_config.slippage_mode', 'dynamic')
+            ->assertJsonPath('result.execution_config.slippage_direction', 'random')
+            ->assertJsonPath('result.execution_config.partial_fill_mode', 'volume')
+            ->assertJsonPath('result.execution_config.include_cash_flows', true)
+            ->assertJsonPath('result.order_history', []);
     }
 
     public function test_it_requires_pair_and_timeframe_ids_before_running_native_backtest(): void
@@ -144,38 +139,25 @@ class SpecificPairTestRequestTest extends TestCase
         return [$pair, $timeframe];
     }
 
-    private function resultFor(SpecificPairTestConfig $config): SpecificPairBacktestResult
+    /**
+     * @return array{schema_version: int, execution_key: string, status: string, result: array<string, mixed>}
+     */
+    private function nativeResponse(): array
     {
-        $candle = new MarketPrice;
-        $candle->setRawAttributes(['id' => 1, 'price_date' => '2026-10-09 09:00:00'], true);
-        $decisions = [];
-        for ($index = 0; $index < 7; $index++) {
-            $decisions[] = new BacktestDecision(
-                candle: $candle,
-                entered: false,
-                signal: StrategySignal::None,
-                quantity: Option::none(),
-                quantityUnit: 'units',
-                stopLoss: Option::none(),
-                takeProfit: Option::none(),
-            );
-        }
-
-        return new SpecificPairBacktestResult(
-            decisions: Vec::fromArray($decisions),
-            orders: Vec::fromArray([]),
-            initialCapital: $config->initialCapital,
-            quantityUnit: 'units',
-            unitsPerLot: 1.0,
-            quantityMultiplier: 1.0,
-            endingCapital: $config->initialCapital,
-            executionConfiguration: new BacktestExecutionConfiguration(
-                $config->slippage,
-                $config->partialFill,
-                $config->tradeCosts,
-                $config->includeCashFlows,
-            ),
-            cashFlows: Vec::fromArray([]),
-        );
+        return [
+            'schema_version' => 1,
+            'execution_key' => 'bt_test',
+            'status' => 'completed',
+            'result' => [
+                'results' => array_fill(0, 7, ['signal' => 'none']),
+                'order_history' => [],
+                'execution_config' => [
+                    'slippage_mode' => 'dynamic',
+                    'slippage_direction' => 'random',
+                    'partial_fill_mode' => 'volume',
+                    'include_cash_flows' => true,
+                ],
+            ],
+        ];
     }
 }

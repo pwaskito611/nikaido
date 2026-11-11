@@ -58,12 +58,55 @@ class InitiateMarketTypeBacktestAction
         return $this->runs->findOrFail($run->id);
     }
 
+    /**
+     * @param  array<string, mixed>  $validated
+     */
+    public function executeSinglePair(array $validated): MarketTypeBacktestRun
+    {
+        $this->ensureAsynchronousQueue();
+
+        $timeframe = $this->timeframes->findOrFail((int) $validated['timeframe_type_id']);
+        $pair = $this->marketPairs->eligibleForSpecificPairBacktest(
+            (int) $validated['market_pair_id'],
+            $timeframe->id,
+            (string) $validated['from'],
+            (string) $validated['to'],
+        );
+        if ($pair === null) {
+            throw ValidationException::withMessages([
+                'from' => 'No market price candles were found for this pair, timeframe, and date range.',
+            ]);
+        }
+
+        $configuration = $this->configurationForRun($validated, $timeframe->name);
+        $configuration['capital_mode'] = 'separate';
+        $run = DB::transaction(function () use ($pair, $configuration): MarketTypeBacktestRun {
+            $run = $this->runs->createRun([
+                'market_type_id' => null,
+                'market_type_name' => 'Single Pair · '.$pair->base.'/'.$pair->quote,
+                'configuration' => $configuration,
+                'total_pairs' => 1,
+                'status' => 'running',
+                'started_at' => now(),
+            ]);
+            $this->runs->createPendingPairRuns([
+                $this->pendingPairRunRecord($run->id, $pair, now()),
+            ]);
+
+            return $run;
+        });
+
+        $this->dispatchPairRuns($run->id);
+
+        return $this->runs->findOrFail($run->id);
+    }
+
     private function ensureAsynchronousQueue(): void
     {
         $connection = config('queue.connections.'.config('queue.default'));
         if (($connection['driver'] ?? null) === 'sync') {
             throw ValidationException::withMessages([
-                'test_type' => 'Parallel tests require an asynchronous queue connection. Configure database, Redis, SQS, or another asynchronous driver.',
+                'test_type' => 'Backtests require an asynchronous queue connection. Configure database, Redis, SQS, or another asynchronous driver.',
             ]);
         }
     }
@@ -76,7 +119,12 @@ class InitiateMarketTypeBacktestAction
     {
         $configuration = $validated;
         $configuration['timeframe_name'] = $timeframeName;
-        unset($configuration['market_type_id'], $configuration['test_type'], $configuration['excluded_pair_ids']);
+        unset(
+            $configuration['market_pair_id'],
+            $configuration['market_type_id'],
+            $configuration['test_type'],
+            $configuration['excluded_pair_ids'],
+        );
 
         return $configuration;
     }

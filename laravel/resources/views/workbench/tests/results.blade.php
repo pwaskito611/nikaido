@@ -50,7 +50,7 @@
     <div class="metric-grid">
         <div class="metric-card"><span class="eyebrow">CANDLES EVALUATED</span><strong>{{ $evaluatedCandleCount }}</strong><span class="metric-note">unique candles evaluated across intrabar phases</span></div>
         <div class="metric-card"><span class="eyebrow">ORDERS OPENED</span><strong>{{ $openedOrderCount }}</strong><span class="metric-note">excludes entries rejected for insufficient shared risk capital</span></div>
-        <div class="metric-card"><span class="eyebrow">REJECTED ORDERS</span><strong>{{ count($rejectedOrders) }}</strong><span class="metric-note">{{ $engineRejectedOrderCount }} engine | {{ $sharedRejectedOrderCount }} shared capital</span></div>
+        <div class="metric-card"><span class="eyebrow">REJECTED ORDERS</span><strong>{{ $rejectedOrderCount }}</strong><span class="metric-note">{{ $engineRejectedOrderCount }} engine | {{ $sharedRejectedOrderCount }} shared capital</span></div>
         <div class="metric-card"><span class="eyebrow">CLOSED ORDERS</span><strong>{{ $closedOrderCount }}</strong><span class="metric-note">closed by SL, TP, or strategy</span></div>
         <div class="metric-card"><span class="eyebrow">PROFIT FACTOR</span><strong>{{ $closedTradeCount === 0 ? '—' : ($profitFactor === null ? '—' : (is_infinite($profitFactor) ? '∞' : number_format($profitFactor, 2))) }}</strong><span class="metric-note">profitable net P/L ÷ losing net P/L across closed trades</span></div>
         <div class="metric-card"><span class="eyebrow">AVERAGE DRAWDOWN</span><strong>{{ number_format($averageDrawdownPercent, 2) }}%</strong><span class="metric-note">mean realized-equity drawdown below all-time high</span></div>
@@ -59,7 +59,7 @@
         <div class="metric-card"><span class="eyebrow">INITIAL CAPITAL (USD)</span><strong>{{ number_format($backtest['initial_capital'], 2) }}</strong><span class="metric-note">{{ $successfulPairCount === null ? $backtest['pair'] : (($backtest['capital_mode'] ?? 'separate') === 'shared' ? 'one shared USD balance' : 'sum across independent USD accounts') }}</span></div>
         <div class="metric-card"><span class="eyebrow">ENDING CAPITAL (USD)</span><strong>{{ number_format($backtest['ending_capital'], 2) }}</strong><span class="metric-note">realized USD trade P/L{{ ($backtest['execution_config']['include_cash_flows'] ?? false) ? ' and contract adjustments' : '' }} included</span></div>
         @if ($backtest['execution_config']['include_cash_flows'] ?? false)
-            <div class="metric-card"><span class="eyebrow">NET CONTRACT ADJUSTMENTS (USD)</span><strong>{{ number_format($backtest['cash_flow_total'] ?? 0, 2) }}</strong><span class="metric-note">{{ count($backtest['cash_flows'] ?? []) }} applied dividend adjustment(s), with opposite short-position treatment</span></div>
+            <div class="metric-card"><span class="eyebrow">NET CONTRACT ADJUSTMENTS (USD)</span><strong>{{ number_format($backtest['cash_flow_total'] ?? 0, 2) }}</strong><span class="metric-note">{{ $cashFlowCount }} applied dividend adjustment(s), with opposite short-position treatment</span></div>
         @endif
         <div class="metric-card"><span class="eyebrow">ADDITIONAL TRADE COSTS</span><strong>{{ number_format($totalAdditionalTradeCosts, 2) }}</strong><span class="metric-note">{{ ($tradeCostConfig['enabled'] ?? false) ? 'configured modeled costs only' : 'disabled' }}</span></div>
         @foreach ([
@@ -204,6 +204,9 @@
                     </tbody>
                 </table>
             </div>
+            @if (isset($orderPaginator) && $orderPaginator->hasPages())
+                <div class="pagination-wrap">{{ $orderPaginator->links() }}</div>
+            @endif
         @endif
     </section>
     <section class="data-panel results-panel">
@@ -353,9 +356,9 @@
             </div>
         @endif
     </section>
-    @if ($rejectedOrders !== [])
+    @if ($rejectedOrderCount > 0)
         <section class="data-panel results-panel">
-            <div class="panel-top"><div><span class="eyebrow">ENTRY FILTERS</span><h2>Rejected orders</h2></div><span class="record-count">{{ count($rejectedOrders) }} REJECTED</span></div>
+            <div class="panel-top"><div><span class="eyebrow">ENTRY FILTERS</span><h2>Rejected orders</h2></div><span class="record-count">{{ $rejectedOrderCount }} REJECTED</span></div>
             <div class="table-scroll">
                 <table>
                     <thead><tr>@if (isset($rejectedOrders[0]['pair']))<th>PAIR</th>@endif<th>DATE</th><th>SIGNAL</th><th>REQUESTED SIZE</th><th>SOURCE</th><th>REASON</th></tr></thead>
@@ -373,10 +376,13 @@
                     </tbody>
                 </table>
             </div>
+            @if (isset($rejectedOrderPaginator) && $rejectedOrderPaginator->hasPages())
+                <div class="pagination-wrap">{{ $rejectedOrderPaginator->links() }}</div>
+            @endif
         </section>
     @endif
     <section class="data-panel results-panel">
-        <div class="panel-top"><div><span class="eyebrow">ORDER LIFECYCLE</span><h2>Order history</h2></div><span class="record-count">{{ count($orders) }} ORDERS</span></div>
+        <div class="panel-top"><div><span class="eyebrow">ORDER LIFECYCLE</span><h2>Order history</h2></div><span class="record-count">{{ isset($orderPaginator) ? $orderPaginator->total() : count($orders) }} ORDERS</span></div>
         <div class="table-scroll">
             <table class="wide-table">
                 <thead><tr>@if (isset($orders[0]['pair']))<th>PAIR</th>@endif<th>ORDER</th><th>OPENED</th><th>CLOSED</th><th>ENTRY</th><th>STOP LOSS</th><th>NEAREST TO SL</th><th>TAKE PROFIT</th><th>NEAREST TO TP</th><th>RISK (QUOTE)</th><th>SIZE (BASE UNITS)</th><th>P/L (QUOTE)</th><th>CAPITAL AFTER</th><th>EXIT</th><th>REASON</th></tr></thead>

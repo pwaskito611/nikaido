@@ -7,8 +7,8 @@ assume Linux, the platform required by Nikaido's bundled `nikaido:start` and
 ## Prerequisites
 
 - PHP 8.2 through 8.x (the Composer requirement is `^8.2`) and Composer.
-- CMake, Clang 23 or newer, and the PHP FFI extension. The backtest kernels
-  require the compiled native library; there is no PHP fallback.
+- CMake and Clang 23 or newer to build the standalone native engine. Laravel
+  invokes native operations through the CLI; PHP FFI is not required.
 - PHP PDO with the SQLite PDO driver (`pdo_sqlite`) for the default local
   database. The Composer package requirements also need the usual Laravel PHP
   extensions, including OpenSSL, Fileinfo, tokenizer, XML/DOM, and JSON.

@@ -16,6 +16,119 @@ use Tests\TestCase;
 
 class PrepareBacktestEvaluationPageActionTest extends TestCase
 {
+    public function test_it_prepares_native_persisted_page_without_full_history(): void
+    {
+        $action = new PrepareBacktestEvaluationPageAction(new AnalyzeBacktestResultsAction(
+            new FluctuationStressTestProcess,
+            new MonteCarloSimulationProcess,
+            new BacktestClusterAnalysisProcess,
+            new SpreadStressTestProcess,
+        ));
+        $request = BacktestResultsRequest::create('/workbench/tests/results?page=2', 'GET');
+        $request->setValidator(Validator::make($request->all(), $request->rules()));
+        $nativePage = [
+            'result' => [
+                'pair' => 'EUR/USD',
+                'timeframe' => '1h',
+                'from' => '2026-10-12 00:00:00',
+                'to' => '2026-10-12 23:59:59',
+                'initial_capital' => 1000.0,
+                'ending_capital' => 1005.0,
+                'execution_config' => ['trade_costs' => ['enabled' => false, 'components' => []]],
+            ],
+            'performance_metrics' => [
+                'profitFactor' => 1.5,
+                'closedTradeCount' => 1,
+                'averageDrawdownPercent' => 0.5,
+                'maximumDrawdownPercent' => 1.0,
+                'medianDrawdownPercent' => 0.5,
+            ],
+            'orders' => [
+                'data' => [[
+                    'id' => 1,
+                    'open_date' => '2026-10-12 09:00:00',
+                    'close_date' => null,
+                    'exit_fills' => [],
+                ]],
+                'total' => 51,
+                'per_page' => 50,
+                'current_page' => 2,
+            ],
+            'decisions' => [
+                'data' => [[
+                    'candle' => ['price_date' => '2026-10-12 10:00:00'],
+                    'signal' => 'none',
+                ]],
+                'total' => 51,
+                'per_page' => 50,
+                'current_page' => 2,
+            ],
+            'rejected_orders' => [
+                'data' => [[
+                    'pair' => 'EUR/USD',
+                    'order_id' => null,
+                    'date' => '2026-10-12 10:00:00',
+                    'signal' => 'long',
+                    'quantity' => 1,
+                    'quantity_unit' => 'units',
+                    'reason' => 'below_minimum_quantity',
+                    'source' => 'engine',
+                ]],
+                'total' => 51,
+                'per_page' => 50,
+                'current_page' => 2,
+            ],
+            'cluster_count' => null,
+            'selected_cluster' => null,
+            'cluster_analysis' => [
+                'orders' => 1,
+                'closed' => 0,
+                'wins' => 0,
+                'losses' => 0,
+                'win_rate' => 0.0,
+                'net_profit_loss' => 5.0,
+                'capital_start' => 1000.0,
+                'capital_end' => 1005.0,
+            ],
+            'capital_chart' => [
+                'points' => '24.00,12.00 616.00,12.00',
+                'minimum' => 1000.0,
+                'maximum' => 1005.0,
+                'start' => 1000.0,
+                'end' => 1005.0,
+            ],
+            'evaluated_candle_count' => 2,
+            'cash_flow_count' => 0,
+            'opened_order_count' => 2,
+            'closed_order_count' => 1,
+            'engine_rejected_order_count' => 1,
+            'shared_rejected_order_count' => 0,
+            'trade_cost_totals' => [],
+            'total_additional_trade_costs' => 0.0,
+        ];
+
+        $page = $action->execute(
+            $request,
+            $nativePage['result'],
+            '/workbench/tests/results',
+            'Pair results',
+            'BACKTEST',
+            '/workbench/tests',
+            performanceMetrics: $nativePage['performance_metrics'],
+            persistedSource: ['runId' => 7, 'pairRunId' => 9],
+            persistedPage: $nativePage,
+        );
+
+        $this->assertArrayNotHasKey('order_history', $page['backtest']);
+        $this->assertSame(1, $page['orders'][0]['id']);
+        $this->assertSame(51, $page['orderPaginator']->total());
+        $this->assertSame(2, $page['orderPaginator']->currentPage());
+        $this->assertSame(51, $page['decisions']->total());
+        $this->assertSame(51, $page['rejectedOrderCount']);
+        $this->assertSame(1, $page['engineRejectedOrderCount']);
+        $this->assertSame(1005.0, $page['clusterAnalysis']['capital_end']);
+    }
+
     public function test_it_prepares_cost_summaries_and_paginates_decisions(): void
     {
         $action = new PrepareBacktestEvaluationPageAction(new AnalyzeBacktestResultsAction(

@@ -6,10 +6,10 @@ namespace App\Feature\MarketExploration\Action;
 
 use App\Feature\Backtest\Action\RunSpecificPairBacktestAction;
 use App\Feature\Backtest\Config\SpecificPairTestConfig;
-use App\Feature\Backtest\Data\BacktestOrderHistoryEntry;
 use App\Feature\MarketPairs\Repository\MarketPairRepository;
 use DateTimeImmutable;
 use Exact\Query\Query;
+use UnexpectedValueException;
 
 class RunMarketExplorationStrategyAction
 {
@@ -31,7 +31,7 @@ class RunMarketExplorationStrategyAction
     public function execute(int $pairId, int $timeframeTypeId, string $from, string $to): array
     {
         $pair = $this->marketPairs->findOrFail($pairId);
-        $result = $this->runBacktest->execute(new SpecificPairTestConfig(
+        $response = $this->runBacktest->execute(new SpecificPairTestConfig(
             base: $pair->base,
             quote: $pair->quote,
             from: new DateTimeImmutable($from.' 00:00:00'),
@@ -41,9 +41,23 @@ class RunMarketExplorationStrategyAction
             timeframeTypeId: $timeframeTypeId,
             marketPairId: $pair->id,
         ));
+        $orders = $response['result']['order_history'] ?? null;
+        if (! is_array($orders) || ! array_is_list($orders)) {
+            throw new UnexpectedValueException('The native backtest returned an invalid order history.');
+        }
+        foreach ($orders as $order) {
+            if (! is_array($order)
+                || ! is_numeric($order['entry_filled_quantity'] ?? null)
+                || ! is_string($order['exit_status'] ?? null)
+                || ! is_numeric($order['realized_profit_loss'] ?? null)
+                || ! is_string($order['signal'] ?? null)
+                || ! is_array($order['entry_fills'] ?? null)
+                || ! is_array($order['exit_fills'] ?? null)) {
+                throw new UnexpectedValueException('The native backtest returned an invalid order-history entry.');
+            }
+        }
 
-        $filledOrders = Query::from($result->orders)
-            ->select(static fn (BacktestOrderHistoryEntry $order): array => $order->jsonSerialize())
+        $filledOrders = Query::from($orders)
             ->filter(static fn (array $order): bool => $order['entry_filled_quantity'] > 0)
             ->execute();
         $closedOrders = Query::from($filledOrders)

@@ -24,7 +24,7 @@ class RunMarketTypeBacktestPairJob implements ShouldQueue
 
     public int $tries = 3;
 
-    public int $timeout = 60;
+    public int $timeout = 330;
 
     public function __construct(
         public readonly int $pairRunId,
@@ -38,7 +38,7 @@ class RunMarketTypeBacktestPairJob implements ShouldQueue
         return [
             (new WithoutOverlapping('market-type-backtest-pair-'.$this->pairRunId))
                 ->releaseAfter(10)
-                ->expireAfter(75),
+                ->expireAfter(345),
         ];
     }
 
@@ -52,7 +52,6 @@ class RunMarketTypeBacktestPairJob implements ShouldQueue
 
     public function handle(
         RunConfiguredPairBacktestAction $runBacktest,
-        RecordMarketTypeBacktestPairResultAction $recordResult,
         MarketTypeBacktestRunRepository $runs,
     ): void {
         $pairRun = $runs->findPairRunWithRun($this->pairRunId);
@@ -70,7 +69,7 @@ class RunMarketTypeBacktestPairJob implements ShouldQueue
         $configuration['market_pair_id'] = $pairRun->pair_id;
         unset($configuration['timeframe_name'], $configuration['capital_mode']);
         try {
-            $result = $runBacktest->execute(ConfiguredPairBacktestInput::fromArray($configuration));
+            $runBacktest->persist(ConfiguredPairBacktestInput::fromArray($configuration), $pairRun->id);
         } catch (Throwable $exception) {
             Log::error('Market-type pair backtest attempt failed.', [
                 'market_type_backtest_run_id' => $pairRun->run_id,
@@ -87,8 +86,6 @@ class RunMarketTypeBacktestPairJob implements ShouldQueue
 
             throw $exception;
         }
-
-        $recordResult->succeed($pairRun->id, $result->toPersistedArray());
     }
 
     public function failed(Throwable $exception): void

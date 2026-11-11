@@ -6,8 +6,8 @@ Use this guide as an initial orientation. For coding tasks, go directly to the o
 
 - Nikaido is a PHP 8.2 and Laravel 12 trading backtesting application. Tests use PHPUnit.
 - Laravel application features and platform adapters live in `laravel/app/`, under the `App\` namespace. Autoloading is defined in the root `composer.json`.
-- Strategy algorithms and C++ domain types live in `src/`, with `src/main.cpp` as the strategy entry point. Laravel keeps PHP boundary DTOs under `laravel/app/Platform/Strategy/Contracts/` and calls the strategy through the native adapter.
-- Native feature modules live under `native/modules/`: `backtest/` owns the one-shot backtest lifecycle, `events-runner/` owns reusable event iteration, and `evaluation/` owns the Monte Carlo kernel. The versioned API and dispatcher live under `native/api/`; C ABI and PHP FFI integration live under `native/platform/ffi/`. For a single-pair backtest, Laravel loads the selected pair's candles and optional cash flows, calls the native API once, then maps the completed result.
+- Strategy algorithms and C++ domain types live in `src/`, with `src/main.cpp` as the strategy entry point. Native strategy and evaluation work runs through the standalone CLI; Laravel exchanges versioned JSON and does not use PHP FFI.
+- Native feature modules live under `native/modules/`: `backtest/` owns the one-shot backtest lifecycle, `events-runner/` owns reusable event iteration, and `evaluation/` owns evaluation kernels. The versioned C API and dispatcher live under `native/api/`; the C ABI declarations live under `native/platform/ffi/`. For database-backed runs, Laravel passes the resolved connection and execution inputs in a private JSON config file. C++ loads required market data and runs native actions, then returns JSON for Laravel consumers.
 - Laravel infrastructure lives in `laravel/`; Composer dependencies and the primary `.env` stay at the repository root.
 - Modules: `Dashboard`, `MarketTypes`, `MarketPairs`, `Timeframes`, `MarketPrice`, `DataImport`, `MarketExploration`, `Backtest`, and `Evaluation`.
 - Some older documentation may refer to `app/Feature/`, `app/feature/`, or the former `Engine`/`Workbench` structure. Follow the current source code, Composer autoload configuration, and this guide when determining the current structure.
@@ -34,7 +34,7 @@ Each web module's routes are defined in `laravel/app/Feature/<Module>/routes.php
 - Actions orchestrate operations. When cross-feature integration is necessary, coordinate it through the Action that owns the use case rather than through a Controller.
 - Repositories handle queries and persistence. Eloquent Models represent persisted data and should remain anemic.
 - Processes execute algorithms and computations without direct HTTP handling or database access. Rules contain domain policies. Data objects carry non-persisted inputs, state, or results.
-- `laravel/app/Platform/Strategy/Strategy.php` is the Laravel adapter: it marshals strategy events and state through the versioned C ABI to `nikaido::strategy::main()` in `src/main.cpp`. Keep strategy algorithms and their C++ domain types in `src/`, independent of Laravel; PHP boundary DTOs are adapter contracts only. Strategy runs still originate from the existing UI/backtest flow.
+- The standalone native engine loads the selected strategy plugin and invokes `nikaido::strategy::main()` in `src/main.cpp`. Keep strategy algorithms and their C++ domain types in `src/`, independent of Laravel. Strategy runs still originate from the existing UI/backtest flow.
 - Use only the directories and components required by a module. Do not introduce unnecessary abstractions or duplicate existing functionality.
 - In `Backtest`, keep `Rules`, `Process`, and `Data` separated by responsibility. Keep `Action`, `Model`, and `Repository` in their respective categories.
 - Use Exact for domain types and collections, and Gauss for mathematical computation where appropriate. Check the installed versions and their actual APIs before relying on unfamiliar capabilities.
@@ -71,6 +71,6 @@ npm --prefix laravel run build
 
 - `docs/PROJECT.md` — project goals and design principles.
 - `docs/coding-standar.md` — PHP, type, architecture, Exact/Gauss, and testing standards. Note that some examples in this document may still use the old path casing.
-- `docs/coding-standard-cpp.md` — C++23 style, native architecture, fixed-point rules, FFI/ABI, dependencies, and testing standards.
+- `docs/coding-standard-cpp.md` — C++23 style, native architecture, fixed-point rules, C ABI, dependencies, and testing standards.
 
 Documentation is part of code maintenance. **Keep the implementation, tests, and documentation aligned without expanding the task scope unnecessarily.**

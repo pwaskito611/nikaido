@@ -225,6 +225,165 @@ typedef struct {
 } NkbMonteCarloResult;
 
 typedef struct {
+    double profit_loss;
+    int32_t has_profit_loss;
+    int32_t is_closed;
+    int32_t portfolio_entry_rejected;
+} NkbEvaluationMetricsTrade;
+
+typedef struct {
+    int64_t timestamp_micros;
+    uint64_t order_index;
+    uint64_t fill_index;
+    double capital_after;
+    int32_t portfolio_entry_rejected;
+} NkbEvaluationMetricsMovement;
+
+typedef struct {
+    const NkbEvaluationMetricsTrade *trades;
+    uint64_t trade_count;
+    const NkbEvaluationMetricsMovement *movements;
+    uint64_t movement_count;
+    double initial_capital;
+} NkbEvaluationMetricsInput;
+
+typedef struct {
+    int32_t has_profit_factor;
+    double profit_factor;
+    uint64_t closed_trade_count;
+    double average_drawdown_percent;
+    double maximum_drawdown_percent;
+    double median_drawdown_percent;
+} NkbEvaluationMetricsOutput;
+
+typedef struct {
+    const char *host;
+    const char *username;
+    const char *password;
+    const char *database;
+    uint32_t port;
+    uint64_t run_id;
+    uint64_t pair_run_id;
+    uint64_t simulation_count;
+    uint64_t trades_per_simulation;
+    int32_t method;
+    int32_t risk_model;
+    double initial_capital;
+    double drawdown_threshold_percent;
+    uint32_t random_seed;
+} NkbPersistedMonteCarloInput;
+
+typedef struct {
+    const char *host;
+    const char *username;
+    const char *password;
+    const char *database;
+    const char *configuration_json;
+    const char *market_type_name;
+    uint32_t port;
+    uint64_t run_id;
+    uint64_t pair_run_id;
+    uint64_t simulation_count;
+    uint64_t trades_per_simulation;
+    int32_t method;
+    int32_t risk_model;
+    double initial_capital;
+    double drawdown_threshold_percent;
+    uint32_t random_seed;
+} NkbPersistedOverallMonteCarloInput;
+
+typedef struct {
+    double final_equity_median;
+    double final_equity_mean;
+    double final_equity_p5;
+    double final_equity_p25;
+    double final_equity_p75;
+    double final_equity_p95;
+    double maximum_drawdown_percent_median;
+    double maximum_drawdown_percent_p95;
+    double maximum_drawdown_percent_worst;
+    double maximum_drawdown_amount_median;
+    double maximum_drawdown_amount_p95;
+    double maximum_drawdown_amount_worst;
+    double probability_of_loss;
+    double probability_of_drawdown;
+} NkbMonteCarloSummary;
+
+typedef struct {
+    double from;
+    double to;
+    uint64_t count;
+} NkbMonteCarloHistogramBin;
+
+typedef struct {
+    NkbMonteCarloResult *results;
+    uint64_t result_capacity;
+    uint64_t trades_per_simulation;
+    NkbMonteCarloSummary summary;
+    NkbMonteCarloHistogramBin final_equity_histogram[10];
+    NkbMonteCarloHistogramBin maximum_drawdown_percent_histogram[10];
+} NkbPersistedMonteCarloOutput;
+
+typedef struct {
+    const char *host;
+    const char *username;
+    const char *password;
+    const char *database;
+    uint32_t port;
+    uint64_t run_id;
+    uint64_t pair_run_id;
+    double stress_parameter;
+    const char *configuration_json;
+    const char *market_type_name;
+} NkbPersistedStressMetricsInput;
+
+typedef struct {
+  const char *host;
+  const char *username;
+  const char *password;
+  const char *database;
+  const char *configuration_json;
+  const char *market_type_name;
+  uint32_t port;
+  uint64_t run_id;
+  uint64_t pair_run_id;
+  double addition_pips;
+  int32_t synthetic_spread;
+  uint64_t output_capacity_limit;
+} NkbPersistedSpreadStressInput;
+
+typedef struct {
+  char *json;
+  uint64_t json_capacity;
+} NkbPersistedSpreadStressOutput;
+
+typedef struct {
+  const char *host;
+  const char *username;
+  const char *password;
+  const char *database;
+  const char *configuration_json;
+  const char *market_type_name;
+  uint32_t port;
+  uint64_t run_id;
+} NkbPersistedOverallEvaluationInput;
+
+typedef struct {
+  char *json;
+  uint64_t json_capacity;
+} NkbPersistedOverallEvaluationOutput;
+
+typedef struct {
+    int32_t has_profit_factor;
+    double values[25];
+} NkbStressMetrics;
+
+typedef struct {
+    NkbStressMetrics baseline;
+    NkbStressMetrics scenario;
+} NkbPersistedStressMetricsOutput;
+
+typedef struct {
     int32_t phase;
     double mid;
     double bid;
@@ -567,6 +726,11 @@ enum {
   NKB_STATUS_INSUFFICIENT_MARGIN = 13,
   NKB_STATUS_INVALID_CONTRACT_SPECIFICATION = 14,
   NKB_STATUS_NO_MARKET_DATA = 15,
+  NKB_STATUS_NO_EVALUATION_RESULTS = 16,
+  NKB_STATUS_NO_CLOSED_EVALUATION_TRADES = 17,
+  NKB_STATUS_INVALID_EVALUATION_TRADE = 18,
+  NKB_STATUS_EVALUATION_WORKLOAD_LIMIT_EXCEEDED = 19,
+  NKB_STATUS_NO_OBSERVED_SPREAD = 20,
 };
 
 NIKAIDO_NATIVE_API uint32_t nkb_abi_version(void);

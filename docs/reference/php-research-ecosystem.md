@@ -144,14 +144,13 @@ Nikaido's current ingestion behavior and limitations are documented in
 and [data management](../user-guide/data-management.md). A library that can
 parse a file does not imply that Nikaido provides a file-import feature.
 
-## C++ mathematical ecosystem and PHP FFI for research and production
+## C++ mathematical ecosystem and native CLI for research and production
 
 This section covers running numerical code in C++ for **research workloads with
 heavy mathematical operations** as well as for production, while keeping PHP
 (in Nikaido, Laravel) responsible for validation, persistence, orchestration,
-configuration, and monitoring. It assumes the PHP application layer does not
-change; it describes how a native numerical core could sit underneath it, or
-run beside it as a batch tool.
+configuration, and monitoring. Nikaido uses a standalone CLI with a versioned
+JSON protocol; the alternatives below provide general ecosystem context.
 
 ### When native code is justified
 
@@ -195,9 +194,8 @@ Typical candidates:
 
 How it fits with PHP:
 
-- **CLI jobs through FFI.** The default `ffi.enable=preload` already allows FFI
-  in CLI scripts, so Artisan commands and queue workers can call a native
-  kernel without extra configuration.
+- **FFI.** An in-process C ABI bridge avoids a child process but shares its
+  failure boundary with PHP. Nikaido does not use PHP FFI.
 - **Standalone C++ executable.** A batch tool can read a versioned dataset and
   write results to files or a database, with PHP launching and recording the
   run. This keeps long jobs isolated from the PHP process.
@@ -408,21 +406,17 @@ formulas are identical:
 ### Nikaido's native backtest kernels
 
 The repository's required C++ implementation and build steps are documented
-in [`native/README.md`](../../native/README.md). The single-pair backtest uses
-one versioned API call to run the complete C++ lifecycle, including intrabar
-simulation, strategy evaluation, orders, fills, slippage, costs, and capital
-accounting. Laravel prepares the input snapshot and maps the completed result;
-Exact collections and objects are not passed through FFI.
+in [`native/README.md`](../../native/README.md). The native CLI runs the
+complete C++ backtest lifecycle, including intrabar simulation, strategy
+evaluation, orders, fills, slippage, costs, and capital accounting. Laravel
+sends a private versioned JSON configuration and maps the completed result.
+Exact collections and objects do not cross the process boundary.
 
-Monte Carlo evaluation also uses the native API. There is no PHP simulation
-fallback for the single-pair backtest. Run `php artisan nikaido:setup` to build
-and validate the shared library and apply migrations. Build the shared library
-for each deployment image. For
-restricted web SAPIs, configure `ffi.enable=preload` and
-`opcache.preload=/absolute/path/to/native/platform/ffi/preload.php`, then restart the SAPI.
-If FPM runs as root, set `opcache.preload_user` to its pool user. See the native
-deployment guide for details and the broader, less restrictive
-`ffi.enable=true` alternative.
+Persisted evaluation and Monte Carlo operations also run through the native
+CLI. There is no PHP simulation fallback for the single-pair backtest. Run
+`php artisan nikaido:setup` to build and validate the native engine and apply
+migrations. Build the engine for each deployment image. PHP FFI and SAPI
+preload configuration are not required.
 
 ### Native integration alternatives
 
@@ -481,8 +475,8 @@ component:
 5. Account for deployment complexity, data flow, performance measurement, and
    operational ownership—not just Composer installation.
 6. For native code, confirm the build toolchain, target platform and CPU
-   architecture, how the artifact is built and versioned in CI, and the chosen
-   `ffi.enable` mode for each PHP SAPI.
+   architecture, how the artifact is built and versioned in CI, and the
+   process protocol and error-handling behavior.
 7. For native code, compare the result against a reference implementation on
    recorded data, define tolerances, and test crash and invalid-input behavior
    at the boundary.

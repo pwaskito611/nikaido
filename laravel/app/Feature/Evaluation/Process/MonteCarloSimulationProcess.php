@@ -11,7 +11,7 @@ use App\Feature\Evaluation\Data\MonteCarloHistogramBin;
 use App\Feature\Evaluation\Data\MonteCarloSimulationMetrics;
 use App\Feature\Evaluation\Data\MonteCarloSimulationResult;
 use App\Feature\Evaluation\Data\MonteCarloTrade;
-use App\Platform\Native\NativeKernel;
+use App\Platform\Native\NativeEngine;
 use Exact\Collection\Vec;
 use Exact\Query\Query;
 use Gauss\Statistics\Statistics;
@@ -20,7 +20,7 @@ use InvalidArgumentException;
 class MonteCarloSimulationProcess
 {
     public function __construct(
-        private readonly ?NativeKernel $native = null,
+        private readonly ?NativeEngine $native = null,
     ) {}
 
     /**
@@ -52,15 +52,146 @@ class MonteCarloSimulationProcess
             throw new InvalidArgumentException('The requested simulation workload exceeds the supported limit.');
         }
 
-        [$equities, $drawdowns, $drawdownAmounts] = ($this->native ?? new NativeKernel)->monteCarlo(
-            $historicalTrades,
-            $config->simulationCount,
+        $trades = [];
+        foreach ($historicalTrades as $trade) {
+            $trades[] = [
+                'profit_loss' => $trade->profitLoss,
+                'capital_at_open' => $trade->capitalAtOpen->getOrElse(null),
+            ];
+        }
+        $distribution = ($this->native ?? new NativeEngine)->evaluate('monte_carlo', [
+            'trades' => $trades,
+            'simulation_count' => $config->simulationCount,
+            'trades_per_simulation' => $tradesPerSimulation,
+            'method' => $config->method === MonteCarloSimulationConfig::METHOD_SHUFFLE ? 0 : 1,
+            'risk_model' => $config->riskModel === MonteCarloSimulationConfig::RISK_MODEL_FIXED_MONETARY_PL ? 0 : 1,
+            'initial_capital' => $config->initialCapital,
+            'random_seed' => $config->randomSeed ?? random_int(0, 2147483647),
+        ]);
+
+        return $this->resultFromDistributions(
+            $distribution['equities'],
+            $distribution['drawdowns'],
+            $distribution['drawdownAmounts'],
+            $config,
             $tradesPerSimulation,
-            $config->method === MonteCarloSimulationConfig::METHOD_SHUFFLE ? 0 : 1,
-            $config->riskModel === MonteCarloSimulationConfig::RISK_MODEL_FIXED_MONETARY_PL ? 0 : 1,
-            $config->initialCapital,
-            $config->randomSeed ?? random_int(0, 2147483647),
         );
+    }
+
+    public function executePersistedPair(
+        int $runId,
+        int $pairRunId,
+        MonteCarloSimulationConfig $config,
+    ): MonteCarloSimulationResult {
+        $nativeResult = ($this->native ?? new NativeEngine)->evaluate(
+            'persisted_pair_monte_carlo',
+            $this->persistedMonteCarloInput($runId, $pairRunId, $config),
+        );
+
+        return new MonteCarloSimulationResult(
+            config: $config,
+            tradesPerSimulation: $nativeResult['tradesPerSimulation'],
+            metrics: new MonteCarloSimulationMetrics(
+                finalEquity: new MonteCarloEquityMetrics(...$nativeResult['metrics']['finalEquity']),
+                maximumDrawdownPercent: new MonteCarloDrawdownMetrics(...$nativeResult['metrics']['maximumDrawdownPercent']),
+                maximumDrawdownAmount: new MonteCarloDrawdownMetrics(...$nativeResult['metrics']['maximumDrawdownAmount']),
+                probabilityOfLoss: $nativeResult['metrics']['probabilityOfLoss'],
+                probabilityOfDrawdown: $nativeResult['metrics']['probabilityOfDrawdown'],
+            ),
+            finalEquities: Vec::fromArray(array_map(static fn (int|float $value): float => (float) $value, $nativeResult['equities'])),
+            maximumDrawdownsPercent: Vec::fromArray(array_map(static fn (int|float $value): float => (float) $value, $nativeResult['drawdowns'])),
+            maximumDrawdownsAmount: Vec::fromArray(array_map(static fn (int|float $value): float => (float) $value, $nativeResult['drawdownAmounts'])),
+            finalEquityHistogram: $this->histogramBins($nativeResult['finalEquityHistogram']),
+            maximumDrawdownPercentHistogram: $this->histogramBins($nativeResult['maximumDrawdownPercentHistogram']),
+        );
+    }
+
+    public function executePersistedOverall(
+        int $runId,
+        array $configuration,
+        string $marketTypeName,
+        MonteCarloSimulationConfig $config,
+    ): MonteCarloSimulationResult {
+        $nativeResult = ($this->native ?? new NativeEngine)->evaluate(
+            'persisted_overall_monte_carlo',
+            $this->persistedMonteCarloInput($runId, 0, $config) + [
+                'configuration_json' => json_encode(
+                    $configuration,
+                    JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION,
+                ),
+                'market_type_name' => $marketTypeName,
+            ],
+        );
+
+        return new MonteCarloSimulationResult(
+            config: $config,
+            tradesPerSimulation: $nativeResult['tradesPerSimulation'],
+            metrics: new MonteCarloSimulationMetrics(
+                finalEquity: new MonteCarloEquityMetrics(...$nativeResult['metrics']['finalEquity']),
+                maximumDrawdownPercent: new MonteCarloDrawdownMetrics(...$nativeResult['metrics']['maximumDrawdownPercent']),
+                maximumDrawdownAmount: new MonteCarloDrawdownMetrics(...$nativeResult['metrics']['maximumDrawdownAmount']),
+                probabilityOfLoss: $nativeResult['metrics']['probabilityOfLoss'],
+                probabilityOfDrawdown: $nativeResult['metrics']['probabilityOfDrawdown'],
+            ),
+            finalEquities: Vec::fromArray(array_map(static fn (int|float $value): float => (float) $value, $nativeResult['equities'])),
+            maximumDrawdownsPercent: Vec::fromArray(array_map(static fn (int|float $value): float => (float) $value, $nativeResult['drawdowns'])),
+            maximumDrawdownsAmount: Vec::fromArray(array_map(static fn (int|float $value): float => (float) $value, $nativeResult['drawdownAmounts'])),
+            finalEquityHistogram: $this->histogramBins($nativeResult['finalEquityHistogram']),
+            maximumDrawdownPercentHistogram: $this->histogramBins($nativeResult['maximumDrawdownPercentHistogram']),
+        );
+    }
+
+    /**
+     * @param  list<array{from: float, to: float, count: int}>  $bins
+     * @return Vec<MonteCarloHistogramBin>
+     */
+    private function histogramBins(array $bins): Vec
+    {
+        return Vec::fromArray($bins)->map(
+            static fn (array $bin): MonteCarloHistogramBin => new MonteCarloHistogramBin(
+                from: $bin['from'],
+                to: $bin['to'],
+                count: $bin['count'],
+            ),
+        );
+    }
+
+    /**
+     * @return array<string, int|float>
+     */
+    private function persistedMonteCarloInput(
+        int $runId,
+        int $pairRunId,
+        MonteCarloSimulationConfig $config,
+    ): array {
+        return [
+            'run_id' => $runId,
+            'pair_run_id' => $pairRunId,
+            'simulation_count' => $config->simulationCount,
+            'trades_per_simulation' => $config->tradesPerSimulation ?? 0,
+            'method' => $config->method === MonteCarloSimulationConfig::METHOD_SHUFFLE ? 0 : 1,
+            'risk_model' => $config->riskModel === MonteCarloSimulationConfig::RISK_MODEL_FIXED_MONETARY_PL ? 0 : 1,
+            'initial_capital' => $config->initialCapital,
+            'drawdown_threshold_percent' => $config->drawdownThreshold,
+            'random_seed' => $config->randomSeed ?? random_int(0, 2147483647),
+        ];
+    }
+
+    /**
+     * @param  list<float>  $equities
+     * @param  list<float>  $drawdowns
+     * @param  list<float>  $drawdownAmounts
+     */
+    private function resultFromDistributions(
+        array $equities,
+        array $drawdowns,
+        array $drawdownAmounts,
+        MonteCarloSimulationConfig $config,
+        int $tradesPerSimulation,
+    ): MonteCarloSimulationResult {
+        $equities = array_map(static fn (int|float $value): float => (float) $value, $equities);
+        $drawdowns = array_map(static fn (int|float $value): float => (float) $value, $drawdowns);
+        $drawdownAmounts = array_map(static fn (int|float $value): float => (float) $value, $drawdownAmounts);
         $finalEquities = Vec::fromArray($equities);
         $drawdownsPercent = Vec::fromArray($drawdowns);
         $drawdownsAmount = Vec::fromArray($drawdownAmounts);

@@ -108,6 +108,177 @@ int main() {
   assert(nikaido_execute(&database_request, &database_response) ==
          NKB_STATUS_INVALID_ARGUMENT);
 
+  NkbApiEvaluationLoadInput evaluation_input{};
+  NkbApiEvaluationLoadOutput evaluation_output{};
+  NkbApiRequest evaluation_request{
+      NKB_API_VERSION,
+      NKB_API_MODULE_EVALUATION,
+      NKB_API_OPERATION_LOAD_EVALUATION_RESULTS,
+      &evaluation_input,
+      sizeof(evaluation_input),
+  };
+  NkbApiResponse evaluation_response{
+      NKB_STATUS_OK,
+      &evaluation_output,
+      sizeof(evaluation_output),
+      0,
+  };
+  assert(nikaido_execute(&evaluation_request, &evaluation_response) ==
+         NKB_STATUS_INVALID_ARGUMENT);
+
+  NkbApiPersistedMonteCarloInput persisted_monte_carlo_input{};
+  NkbApiPersistedMonteCarloOutput persisted_monte_carlo_output{};
+  NkbApiRequest persisted_monte_carlo_request{
+      NKB_API_VERSION,
+      NKB_API_MODULE_EVALUATION,
+      NKB_API_OPERATION_RUN_PERSISTED_MONTE_CARLO,
+      &persisted_monte_carlo_input,
+      sizeof(persisted_monte_carlo_input),
+  };
+  NkbApiResponse persisted_monte_carlo_response{
+      NKB_STATUS_OK,
+      &persisted_monte_carlo_output,
+      sizeof(persisted_monte_carlo_output),
+      0,
+  };
+  assert(nikaido_execute(&persisted_monte_carlo_request,
+                         &persisted_monte_carlo_response) ==
+         NKB_STATUS_INVALID_ARGUMENT);
+
+  NkbApiPersistedOverallMonteCarloInput persisted_overall_monte_carlo_input{};
+  NkbApiPersistedMonteCarloOutput persisted_overall_monte_carlo_output{};
+  NkbApiRequest persisted_overall_monte_carlo_request{
+      NKB_API_VERSION,
+      NKB_API_MODULE_EVALUATION,
+      NKB_API_OPERATION_RUN_PERSISTED_OVERALL_MONTE_CARLO,
+      &persisted_overall_monte_carlo_input,
+      sizeof(persisted_overall_monte_carlo_input),
+  };
+  NkbApiResponse persisted_overall_monte_carlo_response{
+      NKB_STATUS_OK,
+      &persisted_overall_monte_carlo_output,
+      sizeof(persisted_overall_monte_carlo_output),
+      0,
+  };
+  assert(nikaido_execute(&persisted_overall_monte_carlo_request,
+                         &persisted_overall_monte_carlo_response) ==
+         NKB_STATUS_INVALID_ARGUMENT);
+
+  NkbApiPersistedStressMetricsInput stress_metrics_input{};
+  NkbApiPersistedStressMetricsOutput stress_metrics_output{};
+  NkbApiRequest stress_metrics_request{
+      NKB_API_VERSION,
+      NKB_API_MODULE_EVALUATION,
+      NKB_API_OPERATION_CALCULATE_PERSISTED_STRESS_METRICS,
+      &stress_metrics_input,
+      sizeof(stress_metrics_input),
+  };
+  NkbApiResponse stress_metrics_response{
+      NKB_STATUS_OK,
+      &stress_metrics_output,
+      sizeof(stress_metrics_output),
+      0,
+  };
+  assert(nikaido_execute(&stress_metrics_request, &stress_metrics_response) ==
+         NKB_STATUS_INVALID_ARGUMENT);
+
+  NkbApiPersistedOverallEvaluationInput overall_input{};
+  NkbApiPersistedOverallEvaluationOutput overall_output{};
+  NkbApiRequest overall_request{
+      NKB_API_VERSION,
+      NKB_API_MODULE_EVALUATION,
+      NKB_API_OPERATION_COMBINE_PERSISTED_OVERALL_EVALUATION,
+      &overall_input,
+      sizeof(overall_input),
+  };
+  NkbApiResponse overall_response{
+      NKB_STATUS_OK,
+      &overall_output,
+      sizeof(overall_output),
+      0,
+  };
+  assert(nikaido_execute(&overall_request, &overall_response) ==
+         NKB_STATUS_INVALID_ARGUMENT);
+
+  NkbApiPersistedEvaluationPageInput page_input{};
+  NkbApiPersistedEvaluationPageOutput page_output{};
+  NkbApiRequest page_request{
+      NKB_API_VERSION,
+      NKB_API_MODULE_EVALUATION,
+      NKB_API_OPERATION_LOAD_PERSISTED_EVALUATION_PAGE,
+      &page_input,
+      sizeof(page_input),
+  };
+  NkbApiResponse page_response{
+      NKB_STATUS_OK,
+      &page_output,
+      sizeof(page_output),
+      0,
+  };
+  assert(nikaido_execute(&page_request, &page_response) ==
+         NKB_STATUS_INVALID_ARGUMENT);
+
+  NkbApiPersistedSpreadStressInput spread_stress_input{};
+  NkbApiPersistedSpreadStressOutput spread_stress_output{};
+  NkbApiRequest spread_stress_request{
+      NKB_API_VERSION,
+      NKB_API_MODULE_EVALUATION,
+      NKB_API_OPERATION_CALCULATE_PERSISTED_SPREAD_STRESS,
+      &spread_stress_input,
+      sizeof(spread_stress_input),
+  };
+  NkbApiResponse spread_stress_response{
+      NKB_STATUS_OK,
+      &spread_stress_output,
+      sizeof(spread_stress_output),
+      0,
+  };
+  assert(nikaido_execute(&spread_stress_request, &spread_stress_response) ==
+         NKB_STATUS_INVALID_ARGUMENT);
+
+  const NkbEvaluationMetricsInput metrics_input{
+      .trades = nullptr,
+      .trade_count = 0,
+      .movements = nullptr,
+      .movement_count = 0,
+      .initial_capital = 1000.0,
+  };
+  NkbEvaluationMetricsOutput metrics_output{};
+  const NkbApiRequest metrics_request{
+      NKB_API_VERSION,
+      NKB_API_MODULE_EVALUATION,
+      NKB_API_OPERATION_CALCULATE_EVALUATION_METRICS,
+      &metrics_input,
+      sizeof(metrics_input),
+  };
+  NkbApiResponse metrics_response{
+      NKB_STATUS_OK,
+      &metrics_output,
+      sizeof(metrics_output),
+      0,
+  };
+  assert(nikaido_execute(&metrics_request, &metrics_response) == NKB_STATUS_OK);
+  assert(metrics_response.output_size == sizeof(metrics_output));
+  assert(metrics_output.has_profit_factor == 0);
+
+  const NkbApiEvaluationLoadInput persisted_input{};
+  NkbEvaluationMetricsOutput persisted_output{};
+  const NkbApiRequest persisted_request{
+      NKB_API_VERSION,
+      NKB_API_MODULE_EVALUATION,
+      NKB_API_OPERATION_CALCULATE_PERSISTED_PAIR_METRICS,
+      &persisted_input,
+      sizeof(persisted_input),
+  };
+  NkbApiResponse persisted_response{
+      NKB_STATUS_OK,
+      &persisted_output,
+      sizeof(persisted_output),
+      0,
+  };
+  assert(nikaido_execute(&persisted_request, &persisted_response) ==
+         NKB_STATUS_INVALID_ARGUMENT);
+
   assert(nikaido_execute(nullptr, &response) == NKB_STATUS_INVALID_ARGUMENT);
   return 0;
 }

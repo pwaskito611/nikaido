@@ -14,15 +14,14 @@ state.
 - C++ database access belongs in a feature `Repository`; use the configured
   database client and bulk queries before execution. Never query per candle,
   order, or fill, and never depend on Laravel, PHP objects, or HTTP services.
-- PHP adapters own the C ABI boundary and translate completed native results
-  into application contracts. They must not load execution-sized market-data
-  snapshots or manage simulation state.
+- The standalone engine owns the C ABI boundary and translates native results
+  into the versioned JSON CLI contract. PHP owns orchestration and application
+  contracts, not execution-sized market-data snapshots or simulation state.
 - Strategy algorithms and their C++ domain types belong under `src/`, with
   `src/main.cpp` as the strategy entry point. Native feature computations
   belong under `native/modules/`; the `native/platform/ffi/` layer owns the
-  shared C ABI and adapts calls to native modules, not strategy decisions.
-  PHP owns only the FFI adapter and boundary DTOs; do not retain a parallel PHP
-  strategy implementation.
+  shared C ABI used internally by the standalone engine, not strategy
+  decisions. Do not retain a parallel PHP strategy implementation.
 - Native may load required market and auxiliary data from the database during
   one-shot initialization when bulk transfer through PHP is the less efficient
   option. Database access must finish before the execution loop begins.
@@ -47,9 +46,9 @@ state.
 - `api/` owns the versioned C ABI request envelope and a small module
   dispatcher. Keep module routing there and place operation orchestration in
   the owning module's Action.
-- `platform/ffi/` owns C-compatible public declarations, FFI adapters, and
-  ABI-level tests. Keep feature algorithms in their owning module rather than
-  accumulating them in the adapter.
+- `platform/ffi/` owns C-compatible declarations and ABI-level tests. Keep
+  feature algorithms in their owning module rather than accumulating them in
+  the boundary layer.
 - ABI wrapper functions must not implement backtest/evaluation calculations.
   Keep wrappers limited to pointer/shape checks, conversion where required,
   and forwarding to the owning module. Module processes may use the shared
@@ -58,8 +57,8 @@ state.
 - `shared/` is for small, stable primitives used by multiple native modules;
   it must not become a general dumping ground.
 - `native/CMakeLists.txt` is the native build entry point; shared build
-  settings belong in `native/cmake/`. Keep generated libraries, generated FFI
-  declarations, and build directories out of source control.
+  settings belong in `native/cmake/`. Keep generated libraries and build
+  directories out of source control.
 
 ## 2. Style and structure
 
@@ -89,10 +88,12 @@ state.
 
 ## 3. Exact-inspired C++ types and query libraries
 
-The C++ domain should provide familiar equivalents for the useful pandu/exact
-abstractions while following standard C++ semantics. Use standard-library
-facilities first; these libraries are tools for clear domain code, not a
-requirement to use every facility in every module.
+`pandu/exact` is a PHP library and cannot be used directly by the C++ targets.
+Do not add it, its PHP runtime, or a duplicate implementation of its APIs as a
+native dependency. In C++, use the standard-library equivalents below where
+they make domain intent easier to understand. This is an Exact-first
+*developer-experience* guideline, not a requirement to wrap standard types or
+use a particular library in every module.
 
 | Exact concept | Preferred C++ facility | Guidance |
 |---|---|---|
@@ -107,6 +108,16 @@ requirement to use every facility in every module.
 
 Implementation rules:
 
+- Prefer readable value types and standard-library facilities on cold paths
+  such as configuration validation, repository result handling, and boundary
+  conversion. Keep the mapping to Exact concepts explicit in code and tests;
+  do not introduce a general compatibility layer.
+- In hot paths such as candle/event iteration, prefer straightforward loops
+  and contiguous storage. Use ranges or `cpp-linq` only when they clarify the
+  operation without obscuring state transitions or adding material
+  allocations. For a hot-path abstraction with a measurable cost, retain it
+  only when a representative benchmark shows the performance impact is
+  acceptable.
 - The engine targets C++23. Prefer `std::optional`, `std::expected`,
   `std::ranges`/`std::views`, and `std::generator` over third-party
   replacements when the selected compiler **and standard library** support the
@@ -129,6 +140,10 @@ Implementation rules:
   composition when that makes intent clearer, but keep important order,
   mutation, error handling, and expensive computations in named free functions
   rather than hiding them in a long pipeline.
+- `cpp-linq` is a C++ query-composition aid, not the C++ implementation of
+  `pandu/exact`. Keep it primarily on cold-path transformations; do not use it
+  to conceal mutable simulation state or to create intermediate copies in a
+  hot loop.
 - Do not add or download every listed library preemptively. Keep the native
   dependency set limited to libraries used by a concrete operation.
 - Avoid duplicating large input ranges into intermediate containers unless
@@ -154,23 +169,22 @@ Implementation rules:
 - Test positive and negative halfway cases, scale boundaries, maximum and
   minimum representable values, invalid input, and overflow.
 
-## 5. FFI and ABI
+## 5. C ABI
 
 - Export only `extern "C"` functions with C-compatible arguments and return
   values. Do not expose C++ classes, STL containers, exceptions, references,
   `bool`, or ownership-transferring pointers across the ABI.
-- Version ABI changes and keep declarations synchronized in the public header,
-  generated preload header, and PHP adapter.
-- PHP owns input and output buffers. Native functions may borrow them only for
-  the duration of a call and must validate pointers, lengths, capacities, and
-  numeric values before use.
+- Version API changes and keep declarations synchronized in the public header
+  and native callers.
+- The native engine owns input and output buffers. ABI functions may borrow
+  them only for the duration of a call and must validate pointers, lengths,
+  capacities, and numeric values before use.
 - Return explicit status codes for expected failures. Catch exceptions at the
   exported boundary, translate them to an error status, and never allow a C++
   exception to cross into PHP.
 - Keep the ABI deterministic and independent of compiler-specific layout
   wherever practical. Add layout/version checks when a struct is shared.
-- Keep batching and allocation limits explicit to avoid unbounded FFI
-  allocations.
+- Keep batching and allocation limits explicit to avoid unbounded allocations.
 
 ## 6. Algorithms and state
 
@@ -204,8 +218,8 @@ Implementation rules:
 - Build with C++23 and the project's configured Clang compiler. Keep warning
   flags enabled and resolve warnings introduced by changed code.
 - Add native unit tests for domain rules and edge cases, not only happy paths.
-- Add PHP/native contract tests for ABI validation, restricted FFI preload,
-  and conversion to persisted result shapes.
+- Add PHP/native contract tests for JSON CLI validation and conversion to
+  persisted result shapes.
 - Add parity fixtures comparing native output with established backtest
   behavior before removing or bypassing the PHP implementation.
 - Run the targeted native build and CTest suite after native changes. Run

@@ -22,6 +22,10 @@ preparation does not filter out pair-local orders marked
 `portfolio_entry_rejected`, so those outcomes can be included in Monte Carlo
 even though ordinary performance metrics, cluster analysis, and fluctuation
 stress exclude them. Interpret shared-capital Monte Carlo output cautiously.
+Persisted pair-run Monte Carlo preserves that behavior. Persisted overall
+Monte Carlo first applies the overall shared/separate-capital combination in
+native code, then samples its resulting closed orders; orders rejected by the
+overall shared-capital allocator are not closed and are therefore not sampled.
 
 ## Configuration and validation
 
@@ -54,6 +58,15 @@ With a seed, the process uses PHP's `Mt19937` through `Randomizer` and produces
 repeatable samples for the same ordered input and runtime implementation.
 Without a seed, it draws a random seed. Seeded results are reproducible
 simulation outcomes, not evidence that the model's assumptions are valid.
+
+For persisted evaluations, Laravel sends the run key and simulation settings
+to one native operation. Pair runs use the pair-run key. Overall runs use the
+overall run key, persisted run configuration, and market-type name; native
+code loads successful pair results, applies the existing overall capital
+combination, and samples the combined closed-order P&L without returning
+historical orders to PHP. Native code also returns the distributions,
+summary statistics, and histograms used by the page. The pair-run path and its
+sampling behavior are unchanged.
 
 ## Equity and drawdown calculations
 

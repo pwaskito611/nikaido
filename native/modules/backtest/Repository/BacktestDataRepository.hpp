@@ -40,6 +40,7 @@ struct MarketDataSnapshot {
   std::uint64_t market_pair_id{};
   std::string base;
   std::string quote;
+  std::string timeframe_name;
   std::string quantity_unit;
   double contract_size{};
   double tick_size{};

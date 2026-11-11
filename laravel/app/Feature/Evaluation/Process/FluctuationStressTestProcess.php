@@ -11,6 +11,7 @@ use App\Feature\Evaluation\Data\StressTestMetricName;
 use App\Feature\Evaluation\Data\StressTestMetrics;
 use App\Feature\Evaluation\Data\StressTestScenarioOrder;
 use App\Feature\Evaluation\Data\StressTestTrade;
+use App\Platform\Native\NativeEngine;
 use Exact\Collection\Vec;
 use Exact\Query\Query;
 use Exact\Type\Option\Option;
@@ -19,6 +20,36 @@ use Nikaido\Strategy\Enums\StrategySignal;
 
 class FluctuationStressTestProcess
 {
+    public function __construct(
+        private readonly ?NativeEngine $native = null,
+    ) {}
+
+    public function executePersistedPair(
+        int $runId,
+        int $pairRunId,
+        float $x,
+        ?array $configuration = null,
+        ?string $marketTypeName = null,
+    ): FluctuationStressTestResult {
+        $nativeMetrics = ($this->native ?? new NativeEngine)->evaluate('persisted_stress', [
+            'run_id' => $runId,
+            'pair_run_id' => $pairRunId,
+            'stress_parameter' => $x,
+            'configuration_json' => json_encode(
+                $configuration ?? [],
+                JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION,
+            ),
+            'market_type_name' => $marketTypeName ?? '',
+        ]);
+
+        return new FluctuationStressTestResult(
+            baseline: $this->metricsFromNative($nativeMetrics['baseline']),
+            scenario: $this->metricsFromNative($nativeMetrics['scenario']),
+            orders: Vec::empty(),
+            x: $x,
+        );
+    }
+
     public function execute(StressTestInput $input, float $x): FluctuationStressTestResult
     {
         if (! is_finite($x) || $x < 0) {
@@ -253,5 +284,26 @@ class FluctuationStressTestProcess
     private function frequency(int $count, int $denominator): float
     {
         return $denominator > 0 ? $count / $denominator * 100 : 0.0;
+    }
+
+    /**
+     * @param  array{hasProfitFactor: bool, values: list<float>}  $nativeMetrics
+     */
+    private function metricsFromNative(array $nativeMetrics): StressTestMetrics
+    {
+        $metrics = [];
+        foreach (StressTestMetricName::cases() as $index => $name) {
+            if ($index === 2 && ! $nativeMetrics['hasProfitFactor']) {
+                $value = Option::none();
+            } else {
+                $metricValue = $nativeMetrics['values'][$index];
+                $value = Option::some(
+                    $index >= 4 && $index <= 14 ? (int) $metricValue : $metricValue,
+                );
+            }
+            $metrics[] = new StressTestMetric($name, $value);
+        }
+
+        return new StressTestMetrics(Vec::fromArray($metrics));
     }
 }

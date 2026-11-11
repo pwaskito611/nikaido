@@ -22,29 +22,23 @@ the completed candles before its current candle as history.
 
 ## Execution flow and decision contract
 
-The native runtime processes an ordered stream of
-[`StrategyMarketEvent`](../../laravel/app/Platform/Strategy/Contracts/Models/StrategyMarketEvent.php)
-objects and a
-[`StrategyExecutionContext`](../../laravel/app/Platform/Strategy/Contracts/Models/StrategyExecutionContext.php).
-Within the one-shot C++ call, it evaluates each event and updates strategy,
-order, and capital state without returning to PHP. The per-event strategy
-boundary types describe the decision contract; the Workbench does not make an
-FFI call for each event.
-Each event has `previousCandles` (`Vec<MarketPrice>`) and a `currentBar`
-([`IntrabarPricePoint`](../../laravel/app/Platform/Strategy/Contracts/Models/IntrabarPricePoint.php)) with
+The native runtime processes an ordered stream of strategy events and run
+context. Within one CLI execution, it evaluates each event and updates strategy,
+order, and capital state without returning to PHP. No PHP calls or process
+launches occur per event. Each event has prior completed candles and a current
+intrabar point with
 timestamp, phase, current price, optional bid/ask, simulated segment volume,
 cumulative volume, and volume type. A bullish path is `Open → Low → MidLow →
 Midpoint → MidHigh → High → Close`; a bearish candle reverses the extremes:
 `Open → High → MidHigh → Midpoint → MidLow → Low → Close`.
 The C++ strategy entry receives only the current event, its run context, and
 its explicit prior state. It cannot access later events and produces one
-[`StrategyDecision`](../../laravel/app/Platform/Strategy/Contracts/Models/StrategyDecision.php)
-and updated state within the native runtime. Strategy calculations happen in
-native code.
+and produces one native strategy decision and updated state within the runtime.
+Strategy calculations happen in C++.
 
 The moving-average-cross strategy is implemented in C++ for the normal
 backtest path. When changing it, update the native strategy, its C ABI tests,
-and adapter tests. Preserve the single-event strategy contract: it emits
+and CLI contract tests. Preserve the single-event strategy contract: it emits
 `None` unless `currentBar->phase` is `Open`; it may still update strategy state
 at later phases.
 
@@ -56,14 +50,14 @@ is not the engine's order/position state;
 `StrategyExecutionContext` remains the source for run context such as current
 capital.
 
-The one-shot runtime owns strategy state for the duration of a run. It does
-not transfer strategy state back and forth across an FFI boundary or checkpoint
-state between separate runs. A new run initializes from its candle history.
+The one-shot runtime owns strategy state for the duration of a run. It does not
+transfer strategy state across the CLI boundary or checkpoint state between
+separate runs. A new run initializes from its candle history.
 
 The native strategy represents prices, quantities, money, and rolling closes
 as fixed-point `int64_t` values at scale `1e8`, with half-away-from-zero
-quantization. FFI boundary values are converted to and from that fixed-point
-representation. Position-risk calculations are part of the native strategy
+quantization. CLI inputs are converted to and from that fixed-point
+representation inside the native engine. Position-risk calculations are part of the native strategy
 step. Volume is divided equally across the seven simulated points; its sum
 remains the source candle's volume. This is an assumption, not observed
 tick-by-tick volume.
@@ -141,9 +135,9 @@ The context makes related data available; it does not automatically combine,
 align, or apply that data to strategy decisions. The built-in strategy updates
 its moving averages only at `Close`, then holds a qualifying signal for the
 next candle's `Open`. It returns `None` at the intermediate phases. The current
-native strategy ABI does not marshal related candles, fundamentals, or news;
-adding decisions based on those sources requires extending the C++ input
-contract and the PHP FFI adapter. Each pair can be configured
+native strategy input contract does not marshal related candles, fundamentals,
+or news; adding decisions based on those sources requires extending the native
+input contract and the CLI JSON adapter. Each pair can be configured
 with one related timeframe; related data is never forward-filled or resampled.
 See [Market data](market-data.md#related-market-pair-data) for configuration
 and data-loading behavior.
@@ -252,16 +246,13 @@ produce `None` decisions with the current strategy.
 ## Performance and native acceleration
 
 The built-in strategy and complete backtest lifecycle run in C++23 through a
-single versioned FFI API call. PHP marshals the initial snapshot and maps the
-completed result; no per-event FFI transitions occur in the backtest lifecycle.
+single native CLI invocation. PHP sends a private versioned JSON configuration
+and maps the completed JSON result; there are no per-event process transitions.
 
 Continue checking end-to-end runtime and memory, including conversion and copy
 costs. Cover candle ordering, warm-up behavior, decisions, execution, and
-result mapping in native and Laravel tests. Plan for building and shipping the
-library, the PHP FFI extension, and the `ffi.enable` restrictions of the
-target SAPI.
-See [C++ and PHP FFI for research and production](../reference/php-research-ecosystem.md#c-mathematical-ecosystem-and-php-ffi-for-research-and-production)
-for the integration, safety, and deployment trade-offs.
+result mapping in native and Laravel tests. Build and ship the native engine
+for each target operating system and CPU architecture.
 
 ## Modifying and testing strategy behavior
 
@@ -280,8 +271,8 @@ Test the native strategy with ordered candle fixtures. Test at least:
 - malformed or missing close values;
 - one decision for every input intrabar event.
 
-Laravel adapter tests cover the FFI contract and state handoff; feature tests
-exercise how decisions become historical orders. Run the relevant native and
+Native tests cover strategy decisions and state handling; Laravel tests cover
+the JSON CLI contract and how decisions become historical orders. Run the relevant native and
 Backtest tests using the project's
 [test instructions](../getting-started/running-tests.md).
 

@@ -5,15 +5,13 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Feature\Backtest\Action\InitiateMarketTypeBacktestAction;
+use App\Feature\Backtest\Action\MarketTypeBacktests\CombineMarketTypeBacktestResultsAction;
 use App\Feature\Backtest\Action\MarketTypeBacktests\RecordMarketTypeBacktestPairResultAction;
 use App\Feature\Backtest\Action\RunConfiguredPairBacktestAction;
 use App\Feature\Backtest\Config\ConfiguredPairBacktestInput;
-use App\Feature\Backtest\Config\FixedSlippageConfig;
-use App\Feature\Backtest\Config\PartialFillConfig;
-use App\Feature\Backtest\Data\BacktestExecutionConfiguration;
 use App\Feature\Backtest\Data\ConfiguredPairBacktestResult;
-use App\Feature\Backtest\Data\SpecificPairBacktestResult;
 use App\Feature\Backtest\Job\RunMarketTypeBacktestPairJob;
+use App\Feature\Backtest\Model\MarketTypeBacktestPairRun;
 use App\Feature\Backtest\Model\MarketTypeBacktestRun;
 use App\Feature\Backtest\Repository\MarketTypeBacktestRunRepository;
 use App\Feature\MarketPairs\Model\MarketPair;
@@ -23,6 +21,7 @@ use App\Feature\MarketTypes\Model\MarketType;
 use App\Feature\MarketTypes\Repository\MarketTypeRepository;
 use App\Feature\Timeframes\Model\TimeframeType;
 use App\Feature\Timeframes\Repository\TimeframeTypeRepository;
+use App\Platform\Native\NativeEngine;
 use Exact\Collection\Vec;
 use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -110,7 +109,7 @@ class MarketTypeBacktestTest extends TestCase
             ->assertSee('1h')
             ->assertSee('EUR/USD')
             ->assertSee('PENDING')
-            ->assertSee('A queue worker must be running to process this parallel backtest')
+            ->assertSee('A queue worker must be running to process this backtest')
             ->assertSee('php artisan queue:work --tries=1 --timeout=0');
     }
 
@@ -145,6 +144,32 @@ class MarketTypeBacktestTest extends TestCase
         );
         $this->assertFalse($run->pairRuns()->where('pair_id', $excludedPair->id)->exists());
         Bus::assertDispatched(RunMarketTypeBacktestPairJob::class, 2);
+    }
+
+    public function test_specific_pair_workbench_run_is_persisted_and_queued_as_one_pair_run(): void
+    {
+        Bus::fake();
+        $type = MarketType::create(['name' => 'Forex']);
+        $timeframe = TimeframeType::create(['name' => '1h']);
+        $pair = $this->createPairWithPrice($type, 'EUR', 'USD', $timeframe, '2026-10-10 10:00:00');
+
+        $this->post('/workbench/tests', $this->requestPayload([
+            'test_type' => 'specific_pair',
+            'market_pair_id' => $pair->id,
+            'timeframe_type_id' => $timeframe->id,
+        ]))->assertRedirect('/workbench/tests/market-type-runs/1');
+
+        $run = MarketTypeBacktestRun::query()->findOrFail(1);
+        $pairRun = $run->pairRuns()->firstOrFail();
+
+        $this->assertNull($run->market_type_id);
+        $this->assertSame('Single Pair · EUR/USD', $run->market_type_name);
+        $this->assertSame(1, $run->total_pairs);
+        $this->assertSame('separate', $run->configuration['capital_mode']);
+        $this->assertSame($pair->id, $pairRun->pair_id);
+        $this->assertSame('EUR/USD', $pairRun->pair_name);
+        $this->assertSame('pending', $pairRun->status);
+        Bus::assertDispatched(RunMarketTypeBacktestPairJob::class, 1);
     }
 
     public function test_invalid_market_type_is_rejected_and_empty_eligible_set_completes_immediately(): void
@@ -245,17 +270,26 @@ class MarketTypeBacktestTest extends TestCase
         $pairRun = $run->pairRuns()->firstOrFail();
         $result = $this->configuredBacktestResult('EUR/USD');
         $specificBacktest = Mockery::mock(RunConfiguredPairBacktestAction::class);
-        $specificBacktest->shouldReceive('execute')
+        $specificBacktest->shouldReceive('persist')
             ->once()
             ->with(Mockery::on(static fn (ConfiguredPairBacktestInput $input): bool => $input->marketPairId === $pair->id
-                && $input->timeframeTypeId === 1))
-            ->andReturn($result);
+                && $input->timeframeTypeId === 1), $pairRun->id)
+            ->andReturnUsing(function () use ($pairRun, $run, $result): void {
+                $pairRun->update([
+                    'status' => 'succeeded',
+                    'result' => $result->toPersistedArray(),
+                    'completed_at' => now(),
+                ]);
+                $run->update([
+                    'status' => 'completed',
+                    'completed_at' => now(),
+                ]);
+            });
 
         $job = new RunMarketTypeBacktestPairJob($pairRun->id);
-        $recorder = app(RecordMarketTypeBacktestPairResultAction::class);
         $runs = app(MarketTypeBacktestRunRepository::class);
-        $job->handle($specificBacktest, $recorder, $runs);
-        $job->handle($specificBacktest, $recorder, $runs);
+        $job->handle($specificBacktest, $runs);
+        $job->handle($specificBacktest, $runs);
 
         $pairRun->refresh();
         $this->assertSame('succeeded', $pairRun->status);
@@ -302,6 +336,34 @@ class MarketTypeBacktestTest extends TestCase
             ->assertSee('Detail ↗')
             ->assertSee('target="_blank"', false)
             ->assertDontSee('View saved result');
+
+        $native = Mockery::mock(NativeEngine::class);
+        $native->shouldReceive('evaluate')
+            ->once()
+            ->with('evaluation_page', [
+                'run_id' => $run->id,
+                'pair_run_id' => $pairRun->id,
+                'page' => 1,
+                'page_size' => 10,
+                'cluster_count' => 0,
+                'selected_cluster' => 1,
+                'configuration_json' => '{}',
+                'market_type_name' => '',
+            ])
+            ->andReturn([
+                ...$this->persistedEvaluationPage(
+                    $pairRun->result,
+                    1,
+                    [
+                        'profitFactor' => null,
+                        'closedTradeCount' => 0,
+                        'averageDrawdownPercent' => 0.0,
+                        'maximumDrawdownPercent' => 0.0,
+                        'medianDrawdownPercent' => 0.0,
+                    ],
+                ),
+            ]);
+        $this->app->instance(NativeEngine::class, $native);
 
         $this->get("/workbench/tests/market-type-runs/{$run->id}/pairs/{$pairRun->id}")
             ->assertOk()
@@ -399,9 +461,56 @@ class MarketTypeBacktestTest extends TestCase
             ->assertOk()
             ->assertSee('Overall result ↗');
 
+        $native = Mockery::mock(NativeEngine::class);
+        $native->shouldReceive('evaluate')
+            ->times(3)
+            ->with('evaluation_page', Mockery::type('array'))
+            ->andReturnUsing(function (string $operation, array $input) use ($run): array {
+                $this->assertSame('evaluation_page', $operation);
+                $configuration = json_decode($input['configuration_json'], true, 512, JSON_THROW_ON_ERROR);
+                $marketTypeName = $input['market_type_name'];
+                $pairRuns = $run->pairRuns()
+                    ->where('status', 'succeeded')
+                    ->orderBy('id')
+                    ->get()
+                    ->map(static fn (MarketTypeBacktestPairRun $pairRun): MarketTypeBacktestPairRun => new MarketTypeBacktestPairRun([
+                        'pair_name' => $pairRun->pair_name,
+                        'result' => $pairRun->result,
+                    ]));
+                $run->configuration = $configuration;
+                $run->market_type_name = $marketTypeName;
+                $result = app(CombineMarketTypeBacktestResultsAction::class)
+                    ->execute($run, Vec::fromArray($pairRuns->all()));
+
+                return $this->persistedEvaluationPage(
+                    $result,
+                    $pairRuns->count(),
+                    [
+                        'profitFactor' => null,
+                        'closedTradeCount' => 1,
+                        'averageDrawdownPercent' => 0.0,
+                        'maximumDrawdownPercent' => 0.0,
+                        'medianDrawdownPercent' => 0.0,
+                    ],
+                );
+            });
+        $native->shouldReceive('evaluate')
+            ->once()
+            ->with('persisted_stress', Mockery::on(
+                static fn (array $input): bool => $input['run_id'] === $run->id
+                    && $input['pair_run_id'] === 0
+                    && $input['stress_parameter'] === 0.5
+                    && $input['market_type_name'] === $run->market_type_name,
+            ))
+            ->andReturn([
+                'baseline' => ['hasProfitFactor' => false, 'values' => array_fill(0, 25, 0.0)],
+                'scenario' => ['hasProfitFactor' => false, 'values' => array_fill(0, 25, 0.0)],
+            ]);
+        $this->app->instance(NativeEngine::class, $native);
+
         $this->get("/workbench/tests/market-type-runs/{$run->id}/overall")
             ->assertOk()
-            ->assertSee('Overall market-type results')
+            ->assertSee('Overall backtest results')
             ->assertSee('2 successful pair(s)')
             ->assertSee('Separate capital per pair')
             ->assertSee('Overall initial and ending capital are sums')
@@ -429,9 +538,6 @@ class MarketTypeBacktestTest extends TestCase
             ->assertSee('STRESS SCENARIO')
             ->assertSee('100.00');
 
-        $this->get("/workbench/tests/market-type-runs/{$run->id}/overall?monte_carlo=1&simulation_count=10&method=shuffle&mc_initial_capital=10000&risk_model=fixed_monetary_pl&drawdown_threshold=20")
-            ->assertOk()
-            ->assertSee('FINAL EQUITY DISTRIBUTION');
     }
 
     public function test_parent_completes_after_all_pair_jobs_and_retains_success_when_another_pair_fails(): void
@@ -444,13 +550,18 @@ class MarketTypeBacktestTest extends TestCase
         $pairRuns = $run->pairRuns()->orderBy('id')->get();
 
         $specificBacktest = Mockery::mock(RunConfiguredPairBacktestAction::class);
-        $specificBacktest->shouldReceive('execute')
+        $specificBacktest->shouldReceive('persist')
             ->once()
-            ->with(Mockery::type(ConfiguredPairBacktestInput::class))
-            ->andReturn($this->configuredBacktestResult($pairRuns[0]->pair_name));
+            ->with(Mockery::type(ConfiguredPairBacktestInput::class), $pairRuns[0]->id)
+            ->andReturnUsing(function () use ($pairRuns): void {
+                $pairRuns[0]->update([
+                    'status' => 'succeeded',
+                    'result' => ['pair' => $pairRuns[0]->pair_name],
+                    'completed_at' => now(),
+                ]);
+            });
         (new RunMarketTypeBacktestPairJob($pairRuns[0]->id))->handle(
             $specificBacktest,
-            app(RecordMarketTypeBacktestPairResultAction::class),
             app(MarketTypeBacktestRunRepository::class),
         );
 
@@ -485,16 +596,15 @@ class MarketTypeBacktestTest extends TestCase
         $pairRun = $run->pairRuns()->firstOrFail();
         $exception = new RuntimeException('pair calculation failed');
         $specificBacktest = Mockery::mock(RunConfiguredPairBacktestAction::class);
-        $specificBacktest->shouldReceive('execute')
+        $specificBacktest->shouldReceive('persist')
             ->once()
-            ->with(Mockery::type(ConfiguredPairBacktestInput::class))
+            ->with(Mockery::type(ConfiguredPairBacktestInput::class), $pairRun->id)
             ->andThrow($exception);
 
         Log::spy();
         try {
             (new RunMarketTypeBacktestPairJob($pairRun->id))->handle(
                 $specificBacktest,
-                app(RecordMarketTypeBacktestPairResultAction::class),
                 app(MarketTypeBacktestRunRepository::class),
             );
             $this->fail('The pair backtest exception should be rethrown for queue retry handling.');
@@ -594,6 +704,76 @@ class MarketTypeBacktestTest extends TestCase
     }
 
     /**
+     * @param  array<string, mixed>  $result
+     * @param  array<string, mixed>  $performanceMetrics
+     * @return array<string, mixed>
+     */
+    private function persistedEvaluationPage(
+        array $result,
+        int $successfulPairCount,
+        array $performanceMetrics,
+    ): array {
+        $orders = $result['order_history'] ?? [];
+        $decisions = $result['results'] ?? [];
+        $cashFlowCount = count($result['cash_flows'] ?? []);
+        $rejected = array_values(array_filter(
+            $orders,
+            static fn (array $order): bool => ! empty($order['portfolio_entry_rejected']),
+        ));
+        $accepted = array_values(array_filter(
+            $orders,
+            static fn (array $order): bool => empty($order['portfolio_entry_rejected']),
+        ));
+        unset($result['order_history'], $result['results'], $result['cash_flows']);
+        $pageData = static fn (array $items, int $total): array => [
+            'data' => array_slice($items, 0, 50),
+            'total' => $total,
+            'current_page' => 1,
+            'per_page' => 50,
+            'last_page' => max(1, (int) ceil($total / 50)),
+        ];
+
+        return [
+            'result' => $result,
+            'successful_pair_count' => $successfulPairCount,
+            'performance_metrics' => $performanceMetrics,
+            'orders' => $pageData($accepted, count($accepted)),
+            'decisions' => $pageData($decisions, count($decisions)),
+            'rejected_orders' => $pageData([], count($rejected)),
+            'opened_order_count' => count($accepted),
+            'closed_order_count' => count(array_filter(
+                $orders,
+                static fn (array $order): bool => ($order['close_date'] ?? null) !== null,
+            )),
+            'engine_rejected_order_count' => 0,
+            'shared_rejected_order_count' => count($rejected),
+            'evaluated_candle_count' => count($decisions),
+            'cash_flow_count' => $cashFlowCount,
+            'trade_cost_totals' => [],
+            'total_additional_trade_costs' => 0.0,
+            'cluster_count' => null,
+            'selected_cluster' => null,
+            'cluster_analysis' => [
+                'orders' => count($accepted),
+                'closed' => 0,
+                'wins' => 0,
+                'losses' => 0,
+                'win_rate' => 0.0,
+                'net_profit_loss' => 0.0,
+                'capital_start' => (float) ($result['initial_capital'] ?? 0),
+                'capital_end' => (float) ($result['ending_capital'] ?? 0),
+            ],
+            'capital_chart' => [
+                'points' => '24.00,12.00 616.00,12.00',
+                'minimum' => (float) ($result['initial_capital'] ?? 0),
+                'maximum' => (float) ($result['ending_capital'] ?? 0),
+                'start' => (float) ($result['initial_capital'] ?? 0),
+                'end' => (float) ($result['ending_capital'] ?? 0),
+            ],
+        ];
+    }
+
+    /**
      * @param  array<string, mixed>  $overrides
      * @return array<string, mixed>
      */
@@ -648,19 +828,18 @@ class MarketTypeBacktestTest extends TestCase
             timeframe: '1h',
             from: new \DateTimeImmutable('2026-10-10 00:00:00'),
             to: new \DateTimeImmutable('2026-10-11 00:00:00'),
-            backtest: new SpecificPairBacktestResult(
-                decisions: Vec::empty(),
-                orders: Vec::empty(),
-                initialCapital: 10000.0,
-                quantityUnit: 'units',
-                unitsPerLot: 1.0,
-                quantityMultiplier: 1.0,
-                endingCapital: 10000.0,
-                executionConfiguration: new BacktestExecutionConfiguration(
-                    new FixedSlippageConfig,
-                    new PartialFillConfig,
-                ),
-            ),
+            backtest: [
+                'initial_capital' => 10000.0,
+                'quantity_unit' => 'units',
+                'units_per_lot' => 1.0,
+                'quantity_multiplier' => 1.0,
+                'ending_capital' => 10000.0,
+                'cash_flows' => [],
+                'cash_flow_total' => 0.0,
+                'results' => [],
+                'order_history' => [],
+                'execution_config' => [],
+            ],
         );
     }
 }

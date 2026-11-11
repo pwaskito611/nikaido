@@ -82,19 +82,19 @@ names, methods, and request constraints are indexed in
 ## Candle retrieval for exploration and backtests
 
 Market Exploration obtains filtered candles from `MarketPriceRepository` and
-maps them to chart values. Backtests use the pair repository to identify the
-selected pair, load its warm-up and requested-range candles, and package them
-as market-pair input for the Backtest process. The latter receives the
-loaded data; persistence stays in repositories.
+maps them to chart values. Backtests use the pair repository to identify the selected pair and validate
+that data exists in the requested range. Laravel sends the pair/timeframe
+identifiers and execution options to the native CLI, which loads the candles
+and persists completed results.
 
 ```mermaid
 flowchart LR
     Explore["Market exploration Action"] --> MPriceRepo["MarketPriceRepository"]
     RunAction["RunSpecificPairBacktestAction"] --> PairRepo["MarketPairRepository"]
     PairRepo --> Pair["Selected MarketPair"]
-    PairRepo --> PriceRows["Timeframe/date-filtered MarketPrice rows<br/>plus warm-up candles"]
-    PriceRows --> Input["MarketPairMarketData"]
-    Input --> Process["SpecificPairBacktestProcess"]
+    PairRepo --> PriceRows["Check matching MarketPrice rows"]
+    PriceRows --> Input["NativeEngine JSON config"]
+    Input --> Process["nikaido-engine CLI"]
     MPriceRepo --> Chart["Chronological candles for chart"]
 ```
 
@@ -109,51 +109,44 @@ price and pair table definitions are in
 ## Single-pair backtest
 
 The Workbench `POST /workbench/tests` path validates a
-`RunWorkbenchBacktestRequest`. For a specific-pair run, the controller converts
-the validated fields to `ConfiguredPairBacktestInput` and calls
-`RunConfiguredPairBacktestAction`. That Action resolves the pair and
-timeframe, creates a `SpecificPairTestConfig`, and calls
-`RunSpecificPairBacktestAction`. The latter retrieves market data, rejects
-missing or inactive-only input, and invokes `SpecificPairBacktestProcess`.
+`RunWorkbenchBacktestRequest`. For a specific-pair run, the controller calls
+`InitiateMarketTypeBacktestAction::executeSinglePair()`. The Action verifies
+that the selected pair has candles in the requested interval, creates a
+persisted parent run and exactly one pair-run row, and dispatches the same
+`RunMarketTypeBacktestPairJob` used by market-type runs. The job reloads the
+saved configuration and invokes `RunConfiguredPairBacktestAction`; the native
+backtest loads market data and stores the result JSON on the pair-run row.
 
 ```mermaid
 sequenceDiagram
     actor Browser
     participant Request as RunWorkbenchBacktestRequest
     participant Controller as BacktestController
-    participant Configured as RunConfiguredPairBacktestAction
-    participant Run as RunSpecificPairBacktestAction
-    participant PairRepo as MarketPairRepository
-    participant Process as SpecificPairBacktestProcess
-    participant Strategy
-    participant Session
+    participant Initiate as InitiateMarketTypeBacktestAction
+    participant Run as RunMarketTypeBacktestPairJob
+    participant Native as Native backtest
+    participant DB as Backtest run tables
     Browser->>Request: POST /workbench/tests
-    Request->>Request: Validate and build ConfiguredPairBacktestInput
     Request-->>Controller: Validated input
-    Controller->>Configured: execute(input)
-    Configured->>PairRepo: Resolve pair
-    Configured->>Run: execute(SpecificPairTestConfig)
-    Run->>PairRepo: findWithPricesBetween(...)
-    Run->>Process: execute(config, market data)
-    Process->>Strategy: execute(marketEvents, context)
-    Strategy-->>Process: Decision sequence
-    Process-->>Run: Decisions, orders, capital, execution config
-    Run-->>Configured: Backtest result
-    Configured-->>Controller: Configured result
-    Controller->>Session: Store serialized backtest result
-    Controller-->>Browser: Redirect to /workbench/tests/results
+    Controller->>Initiate: executeSinglePair(validated)
+    Initiate->>DB: Save parent run + one pending pair-run
+    Initiate-->>Controller: Run ID
+    Controller-->>Browser: Redirect to persisted run page
+    Run->>DB: Load pair-run and saved configuration
+    Run->>Native: Execute database-backed backtest
+    Native->>DB: Load candles and store result JSON
 ```
 
-`GET /workbench/tests/results` retrieves that session value through
-`EvaluationController` and uses `AnalyzeBacktestResultsAction` to prepare
-presentation data. The API endpoint
+The persisted pair-result and overall evaluation routes use the same records as
+multi-pair runs. The API endpoint
 `POST /api/engine/specific-pair-test` uses a separate
-`RunSpecificPairTestRequest` and response resource, but calls the same
-`RunSpecificPairBacktestAction`; it does not use the Workbench session-result
-flow. See [`BacktestController`](../../laravel/app/Feature/Backtest/Controller/BacktestController.php),
+`RunSpecificPairTestRequest` and returns the versioned JSON response from the
+standalone native engine. It remains synchronous and does not create a
+Workbench run record. The queued pair job uses the same engine adapter with a
+pair-run ID so native code can persist its result. See [`BacktestController`](../../laravel/app/Feature/Backtest/Controller/BacktestController.php),
 [`EvaluationController`](../../laravel/app/Feature/Evaluation/Controller/EvaluationController.php),
 and [`RunSpecificPairBacktestAction`](../../laravel/app/Feature/Backtest/Action/RunSpecificPairBacktestAction.php).
-The API payload, session result keys, persisted run shape, and analysis
+The API payload, legacy session-result shape, persisted run shape, and analysis
 outputs are summarized in
 [Metrics and results](../reference/metrics-and-results.md); route and
 validation details are in

@@ -6,42 +6,35 @@ namespace Tests\Feature;
 
 use App\Feature\Backtest\Action\RunSpecificPairBacktestAction;
 use App\Feature\Backtest\Config\SpecificPairTestConfig;
-use App\Feature\Backtest\Data\BacktestDecision;
-use App\Feature\Backtest\Data\BacktestExecutionConfiguration;
-use App\Feature\Backtest\Data\SpecificPairBacktestResult;
-use App\Feature\Backtest\Process\SpecificPairBacktestProcess;
 use App\Feature\MarketPairs\Data\InvalidCfdContractSpecification;
 use App\Feature\MarketPairs\Data\NoMarketPriceData;
-use App\Feature\MarketPrice\Model\MarketPrice;
+use App\Platform\Native\NativeEngine;
 use DateTimeImmutable;
-use Exact\Collection\Vec;
-use Exact\Type\Option\Option;
 use Illuminate\Validation\ValidationException;
 use Mockery;
-use Nikaido\Strategy\Enums\StrategySignal;
 use Tests\TestCase;
 
 class RunSpecificPairBacktestActionFeatureTest extends TestCase
 {
-    public function test_it_delegates_the_pair_and_timeframe_ids_to_the_native_process(): void
+    public function test_it_delegates_the_pair_and_timeframe_ids_to_the_native_engine(): void
     {
         $config = $this->config(marketPairId: 42, timeframeTypeId: 7);
-        $result = $this->fakeResult($config, true);
-        $process = Mockery::mock(SpecificPairBacktestProcess::class);
-        $process->shouldReceive('executeDatabaseBacktest')
+        $response = $this->response([['signal' => 'none']]);
+        $engine = Mockery::mock(NativeEngine::class);
+        $engine->shouldReceive('backtest')
             ->once()
-            ->with($config, 42)
-            ->andReturn($result);
-        $this->app->instance(SpecificPairBacktestProcess::class, $process);
+            ->with($config)
+            ->andReturn($response);
+        $this->app->instance(NativeEngine::class, $engine);
 
-        $this->assertSame($result, app(RunSpecificPairBacktestAction::class)->execute($config));
+        $this->assertSame($response, app(RunSpecificPairBacktestAction::class)->execute($config));
     }
 
     public function test_it_rejects_configuration_without_native_database_identifiers(): void
     {
-        $process = Mockery::mock(SpecificPairBacktestProcess::class);
-        $process->shouldNotReceive('executeDatabaseBacktest');
-        $this->app->instance(SpecificPairBacktestProcess::class, $process);
+        $engine = Mockery::mock(NativeEngine::class);
+        $engine->shouldNotReceive('backtest');
+        $this->app->instance(NativeEngine::class, $engine);
 
         try {
             app(RunSpecificPairBacktestAction::class)->execute($this->config());
@@ -54,15 +47,28 @@ class RunSpecificPairBacktestActionFeatureTest extends TestCase
         }
     }
 
+    public function test_it_delegates_persisted_runs_to_the_native_engine(): void
+    {
+        $config = $this->config(marketPairId: 42, timeframeTypeId: 7);
+        $engine = Mockery::mock(NativeEngine::class);
+        $engine->shouldReceive('backtest')
+            ->once()
+            ->with($config, 9001)
+            ->andReturn($this->response([['signal' => 'none']]));
+        $this->app->instance(NativeEngine::class, $engine);
+
+        app(RunSpecificPairBacktestAction::class)->persist($config, 42, 9001);
+    }
+
     public function test_it_rejects_a_native_result_without_active_decisions(): void
     {
         $config = $this->config(marketPairId: 42, timeframeTypeId: 7);
-        $process = Mockery::mock(SpecificPairBacktestProcess::class);
-        $process->shouldReceive('executeDatabaseBacktest')
+        $engine = Mockery::mock(NativeEngine::class);
+        $engine->shouldReceive('backtest')
             ->once()
-            ->with($config, 42)
-            ->andReturn($this->fakeResult($config, false));
-        $this->app->instance(SpecificPairBacktestProcess::class, $process);
+            ->with($config)
+            ->andReturn($this->response([]));
+        $this->app->instance(NativeEngine::class, $engine);
 
         try {
             app(RunSpecificPairBacktestAction::class)->execute($config);
@@ -78,12 +84,12 @@ class RunSpecificPairBacktestActionFeatureTest extends TestCase
     public function test_it_translates_native_pair_validation_errors(): void
     {
         $config = $this->config(marketPairId: 42, timeframeTypeId: 7);
-        $process = Mockery::mock(SpecificPairBacktestProcess::class);
-        $process->shouldReceive('executeDatabaseBacktest')
+        $engine = Mockery::mock(NativeEngine::class);
+        $engine->shouldReceive('backtest')
             ->once()
-            ->with($config, 42)
+            ->with($config)
             ->andThrow(new InvalidCfdContractSpecification('invalid contract'));
-        $this->app->instance(SpecificPairBacktestProcess::class, $process);
+        $this->app->instance(NativeEngine::class, $engine);
 
         try {
             app(RunSpecificPairBacktestAction::class)->execute($config);
@@ -96,12 +102,12 @@ class RunSpecificPairBacktestActionFeatureTest extends TestCase
     public function test_it_translates_native_missing_market_data_errors(): void
     {
         $config = $this->config(marketPairId: 42, timeframeTypeId: 7);
-        $process = Mockery::mock(SpecificPairBacktestProcess::class);
-        $process->shouldReceive('executeDatabaseBacktest')
+        $engine = Mockery::mock(NativeEngine::class);
+        $engine->shouldReceive('backtest')
             ->once()
-            ->with($config, 42)
+            ->with($config)
             ->andThrow(new NoMarketPriceData('No market price data.'));
-        $this->app->instance(SpecificPairBacktestProcess::class, $process);
+        $this->app->instance(NativeEngine::class, $engine);
 
         try {
             app(RunSpecificPairBacktestAction::class)->execute($config);
@@ -125,38 +131,17 @@ class RunSpecificPairBacktestActionFeatureTest extends TestCase
         );
     }
 
-    private function fakeResult(SpecificPairTestConfig $config, bool $hasDecision): SpecificPairBacktestResult
+    /**
+     * @param  list<array<string, mixed>>  $results
+     * @return array{schema_version: int, execution_key: string, status: string, result: array<string, mixed>}
+     */
+    private function response(array $results): array
     {
-        $decisions = [];
-        if ($hasDecision) {
-            $candle = new MarketPrice;
-            $candle->setRawAttributes(['id' => 1, 'price_date' => '2026-10-09 09:00:00'], true);
-            $decisions[] = new BacktestDecision(
-                candle: $candle,
-                entered: false,
-                signal: StrategySignal::None,
-                quantity: Option::none(),
-                quantityUnit: 'units',
-                stopLoss: Option::none(),
-                takeProfit: Option::none(),
-            );
-        }
-
-        return new SpecificPairBacktestResult(
-            decisions: Vec::fromArray($decisions),
-            orders: Vec::fromArray([]),
-            initialCapital: $config->initialCapital,
-            quantityUnit: 'units',
-            unitsPerLot: 1.0,
-            quantityMultiplier: 1.0,
-            endingCapital: $config->initialCapital,
-            executionConfiguration: new BacktestExecutionConfiguration(
-                $config->slippage,
-                $config->partialFill,
-                $config->tradeCosts,
-                $config->includeCashFlows,
-            ),
-            cashFlows: Vec::fromArray([]),
-        );
+        return [
+            'schema_version' => 1,
+            'execution_key' => 'bt_test',
+            'status' => 'completed',
+            'result' => ['results' => $results],
+        ];
     }
 }

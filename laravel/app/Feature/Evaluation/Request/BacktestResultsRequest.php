@@ -20,7 +20,7 @@ class BacktestResultsRequest extends FormRequest
             'stress_x' => ['sometimes', 'required', 'numeric', 'gte:0'],
             'spread_addition_pips' => ['sometimes', 'required', 'numeric', 'gte:0'],
             'synthetic_spread' => ['sometimes', 'boolean'],
-            'page' => ['nullable', 'integer', 'min:1'],
+            'page' => ['nullable', 'integer', 'between:1,1000000000'],
         ];
 
         if ($this->boolean('monte_carlo')) {

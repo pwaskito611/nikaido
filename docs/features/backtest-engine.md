@@ -3,10 +3,11 @@
 ## Purpose and scope
 
 The backtest engine turns the strategy wired into Nikaido into a chronological,
-intrabar event simulation. For a single pair, Laravel loads and validates the
-input snapshot, transfers it through one versioned FFI call, and maps the
-completed native result into application contracts. C++ owns candle/event
-iteration, strategy execution, orders, fills, costs, cash flows, capital, and
+intrabar event simulation. For a single pair, Laravel validates the request,
+writes a private JSON configuration, starts the standalone native CLI, and
+maps its completed JSON result into application contracts. C++ loads the
+database snapshot and owns candle/event iteration, strategy execution, orders,
+fills, costs, cash flows, capital, and
 execution diagnostics. It is deterministic for fixed input and configuration
 when seeded; it is not a broker simulator or a live-equity accounting system.
 
@@ -19,14 +20,13 @@ are replayed in timestamp order; see
 
 The main flow is implemented by
 [`RunSpecificPairBacktestAction`](../../laravel/app/Feature/Backtest/Action/RunSpecificPairBacktestAction.php),
-[`SpecificPairBacktestProcess`](../../laravel/app/Feature/Backtest/Process/SpecificPairBacktestProcess.php),
-[`NativeKernel`](../../laravel/app/Platform/Native/NativeKernel.php),
-[`BacktestAction`](../../native/modules/backtest/Action/BacktestAction.cpp),
+[`NativeEngine`](../../laravel/app/Platform/Native/NativeEngine.php),
+[`RunDatabaseBacktestAction`](../../native/modules/backtest/Action/RunDatabaseBacktestAction.cpp),
 and [`BacktestRuntime`](../../native/modules/backtest/Process/BacktestRuntime.cpp).
-The PHP Action validates and loads the selected pair's candles, contract
-specification, and optional cash flows. `SpecificPairBacktestProcess` marshals
-that snapshot and calls `nikaido_execute` once. The native dispatcher selects
-the backtest Action, which runs the complete C++ lifecycle. PHP maps only the
+The PHP Action validates the selected pair's request and calls `NativeEngine`.
+The engine resolves and loads the selected pair's candles, contract
+specification, and optional cash flows. The native dispatcher selects the
+backtest Action, which runs the complete C++ lifecycle. PHP maps only the
 completed decision, order, fill, cash-flow, and summary records into
 application contracts; it does not run a PHP strategy or simulation fallback.
 The Workbench currently uses the fixed example strategy; it has no strategy
@@ -62,8 +62,8 @@ returned as a successful zero-trade simulation.
 ```mermaid
 flowchart TD
     A["Validate pair, timeframe, range, capital, and options"]
-    B["Load up to 200 warm-up candles + in-range candles<br/>ordered by timestamp and ID"]
-    C["Marshal full input snapshot and invoke C++ once"]
+    B["Resolve pair/timeframe/date range and execution config"]
+    C["Write private JSON config and invoke native CLI"]
     D["C++ iterates candles/events and owns strategy/order/capital state"]
     E["C++ returns decisions, orders, fills, cash flows, and summary"]
     F["Map native rows into application result contracts"]

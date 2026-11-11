@@ -20,15 +20,25 @@ class EvaluationController
         LoadMarketTypePairEvaluationAction $loadEvaluation,
         PrepareBacktestEvaluationPageAction $preparePage,
     ): View {
-        $result = $loadEvaluation->execute($marketTypeBacktestRun, $pairRun);
+        $options = $request->toAnalysisOptions();
+        $evaluation = $loadEvaluation->execute(
+            $marketTypeBacktestRun,
+            $pairRun,
+            (int) ($request->validated('page') ?? 1),
+            $options->clusterCount->getOrNull(),
+            $options->selectedCluster,
+        );
 
         return view('workbench.tests.results', $preparePage->execute(
             $request,
-            $result,
+            $evaluation['result'],
             route('workbench.tests.market-type-runs.pairs.show', [$marketTypeBacktestRun, $pairRun]),
             'Pair backtest results',
-            'MARKET-TYPE BACKTEST / RUN #'.$marketTypeBacktestRun.' / PAIR ANALYSIS',
+            'BACKTEST / RUN #'.$marketTypeBacktestRun.' / PAIR ANALYSIS',
             route('workbench.tests.market-type-runs.show', $marketTypeBacktestRun),
+            performanceMetrics: $evaluation['performanceMetrics'],
+            persistedSource: $evaluation['persistedSource'],
+            persistedPage: $evaluation['evaluationPage'],
         ));
     }
 
@@ -40,16 +50,25 @@ class EvaluationController
     ): View {
         set_time_limit(0);
 
-        $overall = $loadEvaluation->execute($marketTypeBacktestRun);
+        $options = $request->toAnalysisOptions();
+        $overall = $loadEvaluation->execute(
+            $marketTypeBacktestRun,
+            (int) ($request->validated('page') ?? 1),
+            $options->clusterCount->getOrNull(),
+            $options->selectedCluster,
+        );
 
         return view('workbench.tests.results', $preparePage->execute(
             $request,
             $overall['result'],
             route('workbench.tests.market-type-runs.overall', $marketTypeBacktestRun),
-            'Overall market-type results',
-            'MARKET-TYPE BACKTEST / RUN #'.$marketTypeBacktestRun.' / OVERALL RESULT',
+            'Overall backtest results',
+            'BACKTEST / RUN #'.$marketTypeBacktestRun.' / OVERALL RESULT',
             route('workbench.tests.market-type-runs.show', $marketTypeBacktestRun),
             $overall['successfulPairCount'],
+            $overall['performanceMetrics'],
+            persistedSource: $overall['persistedSource'],
+            persistedPage: $overall['evaluationPage'],
         ));
     }
 

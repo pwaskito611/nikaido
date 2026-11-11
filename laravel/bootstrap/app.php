@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Platform\Console\Commands\NikaidoServeCommand;
+use App\Platform\Console\Commands\NikaidoBuildCommand;
 use App\Platform\Console\Commands\NikaidoSetupCommand;
 use App\Platform\Console\Commands\NikaidoStartCommand;
 use App\Platform\Console\Commands\NikaidoStopCommand;
@@ -27,7 +27,7 @@ $app = NikaidoLaravelApplication::configure(basePath: $projectRoot)
         health: '/up',
     )
     ->withCommands([
-        NikaidoServeCommand::class,
+        NikaidoBuildCommand::class,
         NikaidoStartCommand::class,
         NikaidoSetupCommand::class,
         NikaidoStopCommand::class,

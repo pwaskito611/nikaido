@@ -69,6 +69,13 @@ Spread stress is incremental to the stored baseline: original entry/exit
 quotes, slippage, and trade costs are not applied a second time. This is a
 fixed-width scenario, not a reconstruction of changing market liquidity, and
 P/L remains in each pair's reported quote/account units without FX conversion.
+For persisted pair and overall result pages, the native evaluation module
+loads persisted results and calculates this scenario in one key/configuration
+request; PHP only maps the returned summary and trade rows. The response is
+limited to 32 MiB in that single call. If all trade details do not fit, the
+request returns a workload-limit validation error rather than dropping rows
+or retrying with a larger response. Session-only backtest results continue to
+use the PHP process.
 
 ## Output metrics and edge behavior
 

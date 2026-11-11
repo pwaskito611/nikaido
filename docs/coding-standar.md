@@ -555,8 +555,8 @@ The Strategy module is where users define trading strategy behavior.
 
 Rules:
 
-- `laravel/app/Platform/Strategy/Strategy.php` is the Laravel adapter invoked by the backtest process; it calls `nikaido::strategy::main()` in `src/main.cpp` through the versioned native ABI adapter.
-- The built-in strategy belongs in `src/main.cpp` with its C++ types in `src/Strategy/`; do not add a PHP implementation or fallback. Laravel may define transport DTOs for the FFI boundary, but they must not implement strategy decisions. Follow [`coding-standard-cpp.md`](coding-standard-cpp.md) for C++ changes.
+- The standalone native engine loads the selected strategy plugin and calls `nikaido::strategy::main()` in `src/main.cpp`.
+- The built-in strategy belongs in `src/main.cpp` with its C++ types in `src/Strategy/`; do not add a PHP implementation or fallback. Laravel communicates with native operations through the JSON CLI contract and must not implement strategy decisions. Follow [`coding-standard-cpp.md`](coding-standard-cpp.md) for C++ changes.
 - A Strategy receives an ordered sequence of candles, including warm-up data when required by the Engine contract.
 - A Strategy returns decisions according to the established contract.
 - The Engine is responsible for data retrieval, order simulation, stop-loss/take-profit handling, and backtest results.

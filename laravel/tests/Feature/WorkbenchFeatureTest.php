@@ -5,18 +5,16 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Feature\Backtest\Action\RunSpecificPairBacktestAction;
-use App\Feature\Backtest\Config\SpecificPairTestConfig;
-use App\Feature\Backtest\Data\SpecificPairBacktestResult;
-use App\Feature\Backtest\Process\SpecificPairBacktestProcess;
+use App\Feature\Backtest\Job\RunMarketTypeBacktestPairJob;
+use App\Feature\Backtest\Model\MarketTypeBacktestRun;
 use App\Feature\MarketPairs\Model\MarketPair;
-use App\Feature\MarketPairs\Repository\MarketPairRepository;
 use App\Feature\MarketPrice\Model\MarketPrice;
 use App\Feature\MarketTypes\Model\MarketType;
 use App\Feature\Timeframes\Model\TimeframeType;
 use DateTimeImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
 use Mockery;
-use Nikaido\Strategy\Models\CashFlowDataCollection;
 use Tests\TestCase;
 
 class WorkbenchFeatureTest extends TestCase
@@ -146,7 +144,12 @@ class WorkbenchFeatureTest extends TestCase
         $action = Mockery::mock(RunSpecificPairBacktestAction::class);
         $action->shouldReceive('execute')
             ->once()
-            ->andReturnUsing(fn (SpecificPairTestConfig $config): SpecificPairBacktestResult => $this->runLegacyFixture($config));
+            ->andReturn([
+                'schema_version' => 1,
+                'execution_key' => 'bt_test',
+                'status' => 'completed',
+                'result' => ['order_history' => []],
+            ]);
         $this->app->instance(RunSpecificPairBacktestAction::class, $action);
 
         $this->postJson('/api/market-exploration/run-strategy', [
@@ -645,12 +648,6 @@ class WorkbenchFeatureTest extends TestCase
             'high' => '1.103000',
             ...$this->quoteValues('1.100000', '1.103000', '1.099000', '1.101000'),
         ]);
-        $action = Mockery::mock(RunSpecificPairBacktestAction::class);
-        $action->shouldReceive('execute')
-            ->once()
-            ->andReturnUsing(fn (SpecificPairTestConfig $config): SpecificPairBacktestResult => $this->runLegacyFixture($config));
-        $this->app->instance(RunSpecificPairBacktestAction::class, $action);
-
         $this->get('/workbench/tests/create')
             ->assertOk()
             ->assertSee('EUR/USD')
@@ -664,6 +661,8 @@ class WorkbenchFeatureTest extends TestCase
             ->assertSee('1h')
             ->assertSee('4h');
 
+        config(['queue.default' => 'database']);
+        Bus::fake();
         $this->post('/workbench/tests', [
             'market_pair_id' => $pair->id,
             'timeframe_type_id' => $timeframe->id,
@@ -681,63 +680,24 @@ class WorkbenchFeatureTest extends TestCase
             'volume_impact_factor' => '0',
             'spread_factor' => '0',
             'maximum_slippage' => '10',
-        ])->assertRedirect('/workbench/tests/results');
+        ])->assertRedirect('/workbench/tests/market-type-runs/1');
 
-        $this->get('/workbench/tests/results')
+        $run = MarketTypeBacktestRun::query()->findOrFail(1);
+        $pairRun = $run->pairRuns()->firstOrFail();
+        $this->assertNull($run->market_type_id);
+        $this->assertSame('Single Pair · EUR/USD', $run->market_type_name);
+        $this->assertSame(1, $run->total_pairs);
+        $this->assertSame('separate', $run->configuration['capital_mode']);
+        $this->assertSame('pending', $pairRun->status);
+        Bus::assertDispatched(RunMarketTypeBacktestPairJob::class, 1);
+
+        $this->get("/workbench/tests/market-type-runs/{$run->id}")
             ->assertOk()
+            ->assertSee('Single Pair · EUR/USD')
             ->assertSee('EUR/USD')
             ->assertSee('1h')
-            ->assertSee('Execution assumptions')
-            ->assertSee('Order history')
-            ->assertSee('stop loss')
-            ->assertSee('ENDING CAPITAL')
-            ->assertSee('PROFIT FACTOR')
-            ->assertSee('ADDITIONAL TRADE COSTS')
-            ->assertSee('AVERAGE DRAWDOWN')
-            ->assertSee('MEDIAN DRAWDOWN')
-            ->assertSee('MAXIMUM DRAWDOWN')
-            ->assertSee('strategy quantity')
-            ->assertSee('LOW')
-            ->assertSee('Intrabar decisions')
-            ->assertSee('NEAREST TO TP')
-            ->assertSee('Capital movement');
-
-        $this->get('/workbench/tests/results?spread_addition_pips=1')
-            ->assertOk()
-            ->assertSee('Spread Stress Test')
-            ->assertSee('SPREAD DATA COVERAGE')
-            ->assertSee('ADDED ENTRY COST');
-
-        $this->get('/workbench/tests/results?clusters=2&cluster=1')
-            ->assertOk()
-            ->assertSee('Cluster 1 analysis')
-            ->assertSee('ORDERS');
-
-        $this->get('/workbench/tests/results?clusters=2&cluster=2')
-            ->assertOk()
-            ->assertSee('Cluster 2 analysis')
-            ->assertSee('ORDERS');
-
-        $this->get('/workbench/tests/results?stress_x=0.5')
-            ->assertOk()
-            ->assertSee('Fluctuation Stress Test')
-            ->assertSee('STRESS SCENARIO')
-            ->assertSee('FULL BASELINE')
-            ->assertSee('Stress-test exit count')
-            ->assertSee('Additional stress factor')
-            ->assertSee('additional adverse move = x × excursion')
-            ->assertSee('Stress parameter x = 0.50');
-
-        $this->get('/workbench/tests/results?monte_carlo=1&simulation_count=20&trades_per_simulation=2&method=bootstrap&mc_initial_capital=10000&risk_model=fixed_monetary_pl&drawdown_threshold=10&random_seed=42')
-            ->assertOk()
-            ->assertSee('Monte Carlo Simulation')
-            ->assertSee('20 simulations')
-            ->assertSee('FINAL EQUITY')
-            ->assertSee('MAX DRAWDOWN DISTRIBUTION');
-
-        $this->assertSame('stop_loss', session('backtestResult')['order_history'][0]['close_reason']);
-        $this->assertSame('dynamic', session('backtestResult')['execution_config']['slippage_mode']);
-        $this->assertSame('random', session('backtestResult')['execution_config']['slippage_direction']);
+            ->assertSee('PENDING')
+            ->assertSee('A queue worker must be running');
     }
 
     public function test_result_page_redirects_to_test_setup_when_there_is_no_result(): void
@@ -902,24 +862,6 @@ class WorkbenchFeatureTest extends TestCase
     private function createMarketType(): MarketType
     {
         return MarketType::create(['name' => 'Forex']);
-    }
-
-    private function runLegacyFixture(SpecificPairTestConfig $config): SpecificPairBacktestResult
-    {
-        $marketData = app(MarketPairRepository::class)->findWithPricesBetween(
-            $config->base,
-            $config->quote,
-            $config->from,
-            $config->to,
-            $config->timeframeTypeId,
-            $config->marketPairId,
-        );
-
-        return app(SpecificPairBacktestProcess::class)->execute(
-            $config,
-            $marketData,
-            new CashFlowDataCollection,
-        );
     }
 
     private function createMarketPair(MarketType $marketType): MarketPair

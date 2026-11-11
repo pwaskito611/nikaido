@@ -24,19 +24,12 @@ endif()
 
 set(NIKAIDO_NATIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/output")
 file(MAKE_DIRECTORY "${NIKAIDO_NATIVE_OUTPUT_DIRECTORY}")
-
-if(NOT DEFINED NIKAIDO_FFI_LIBRARY)
-    set(
-        NIKAIDO_FFI_LIBRARY
-        "${NIKAIDO_NATIVE_OUTPUT_DIRECTORY}/${CMAKE_SHARED_LIBRARY_PREFIX}nikaido_backtest_engine${CMAKE_SHARED_LIBRARY_SUFFIX}"
-    )
+if(NOT DEFINED NIKAIDO_ENGINE_OUTPUT_DIRECTORY)
+    set(NIKAIDO_ENGINE_OUTPUT_DIRECTORY "${NIKAIDO_NATIVE_OUTPUT_DIRECTORY}")
 endif()
-
-configure_file(
-    platform/ffi/include/nikaido_native_ffi.h.in
-    "${NIKAIDO_NATIVE_OUTPUT_DIRECTORY}/nikaido_native_ffi.h"
-    @ONLY
-)
+if(NOT DEFINED NIKAIDO_STRATEGY_OUTPUT_DIRECTORY)
+    set(NIKAIDO_STRATEGY_OUTPUT_DIRECTORY "${NIKAIDO_NATIVE_OUTPUT_DIRECTORY}")
+endif()
 
 add_library(
     nikaido_native
@@ -44,13 +37,16 @@ add_library(
     api/src/api.cpp
     api/src/dispatcher.cpp
     platform/ffi/src/nikaido_native.cpp
-    modules/backtest/Action/BacktestAction.cpp
+    modules/backtest/Action/RunBacktestAction.cpp
+    modules/backtest/Action/RunDatabaseBacktestAction.cpp
     modules/backtest/Repository/BacktestDataRepository.cpp
+    modules/backtest/Repository/BacktestResultRepository.cpp
     modules/backtest/Process/CapitalAccounting.cpp
     modules/backtest/Process/CandleCapacity.cpp
     modules/backtest/Process/CashFlowAmount.cpp
     modules/backtest/Process/CashFlowEligibility.cpp
     modules/backtest/Process/BacktestRuntime.cpp
+    modules/backtest/Process/BacktestResultSerializer.cpp
     modules/backtest/Process/DynamicSlippage.cpp
     modules/backtest/Process/EntryFillAccounting.cpp
     modules/backtest/Process/EntryNotionalDays.cpp
@@ -66,14 +62,24 @@ add_library(
     modules/backtest/Process/SlippagePrice.cpp
     modules/backtest/Process/TradeCosts.cpp
     modules/backtest/Process/TradeCostTotals.cpp
-    modules/events-runner/Process/EventsRunner.cpp
     modules/evaluation/Process/MonteCarlo.cpp
-    modules/evaluation/Action/EvaluationAction.cpp
-    ../src/main.cpp
-    ../src/Strategy/FixedPoint.cpp
-    ../src/Strategy/Indicators.cpp
-    ../src/Strategy/RiskSizing.cpp
-    ../src/Strategy/ffi.cpp
+    modules/evaluation/Process/PerformanceMetrics.cpp
+    modules/evaluation/Process/FluctuationStressMetrics.cpp
+    modules/evaluation/Process/OverallEvaluation.cpp
+    modules/evaluation/Process/PersistedEvaluationPage.cpp
+    modules/evaluation/Process/SpreadStress.cpp
+    modules/evaluation/Action/RunMonteCarloAction.cpp
+    modules/evaluation/Action/LoadResultsAction.cpp
+    modules/evaluation/Action/CalculatePerformanceMetricsAction.cpp
+    modules/evaluation/Action/CalculatePersistedPairMetricsAction.cpp
+    modules/evaluation/Action/RunPersistedMonteCarloAction.cpp
+    modules/evaluation/Action/RunPersistedOverallMonteCarloAction.cpp
+    modules/evaluation/Action/CalculatePersistedStressMetricsAction.cpp
+    modules/evaluation/Action/CombinePersistedOverallEvaluationAction.cpp
+    modules/evaluation/Action/CalculatePersistedSpreadStressAction.cpp
+    modules/evaluation/Action/LoadPersistedEvaluationPageAction.cpp
+    modules/evaluation/Repository/EvaluationResultRepository.cpp
+    platform/strategy/StrategyPlugin.cpp
 )
 target_compile_features(nikaido_native PRIVATE cxx_std_23)
 target_include_directories(nikaido_native
@@ -81,6 +87,7 @@ target_include_directories(nikaido_native
     PRIVATE
         api/include
         platform/ffi/include
+        platform/strategy/include
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/third-party/cpp-linq/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/../src"
@@ -91,6 +98,14 @@ target_include_directories(nikaido_native SYSTEM PRIVATE
 )
 target_compile_definitions(nikaido_native PRIVATE ORMPP_ENABLE_MYSQL ORMPP_ENABLE_SQLITE3)
 target_link_libraries(nikaido_native PRIVATE PkgConfig::MARIADB)
+target_compile_definitions(
+    nikaido_native
+    PRIVATE
+    NIKAIDO_DEFAULT_STRATEGY_LIBRARY="${NIKAIDO_STRATEGY_OUTPUT_DIRECTORY}/${CMAKE_SHARED_LIBRARY_PREFIX}nikaido_strategy_builtin${CMAKE_SHARED_LIBRARY_SUFFIX}"
+)
+if(CMAKE_DL_LIBS)
+    target_link_libraries(nikaido_native PRIVATE ${CMAKE_DL_LIBS})
+endif()
 nikaido_configure_cpp_target(nikaido_native)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(nikaido_native PRIVATE -fvisibility=hidden)
@@ -98,6 +113,58 @@ endif()
 set_target_properties(nikaido_native PROPERTIES
     OUTPUT_NAME nikaido_backtest_engine
     LIBRARY_OUTPUT_DIRECTORY "${NIKAIDO_NATIVE_OUTPUT_DIRECTORY}"
+)
+
+add_library(
+    nikaido_strategy_builtin
+    SHARED
+    ../src/main.cpp
+    ../src/Strategy/FixedPoint.cpp
+    ../src/Strategy/Indicators.cpp
+    ../src/Strategy/RiskSizing.cpp
+    ../src/Strategy/ffi.cpp
+    ../src/Strategy/plugin.cpp
+)
+target_compile_features(nikaido_strategy_builtin PRIVATE cxx_std_23)
+target_include_directories(nikaido_strategy_builtin PRIVATE
+    platform/ffi/include
+    platform/strategy/include
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third-party/cpp-linq/include"
+)
+nikaido_configure_cpp_target(nikaido_strategy_builtin)
+if(UNIX AND NOT APPLE)
+    target_link_options(nikaido_strategy_builtin PRIVATE "-Wl,-Bsymbolic")
+endif()
+set_target_properties(nikaido_strategy_builtin PROPERTIES
+    OUTPUT_NAME nikaido_strategy_builtin
+    LIBRARY_OUTPUT_DIRECTORY "${NIKAIDO_STRATEGY_OUTPUT_DIRECTORY}"
+    RUNTIME_OUTPUT_DIRECTORY "${NIKAIDO_STRATEGY_OUTPUT_DIRECTORY}"
+)
+add_dependencies(nikaido_native nikaido_strategy_builtin)
+
+add_executable(
+    nikaido_engine
+    engine/main.cpp
+    engine/EvaluationApi.cpp
+    modules/backtest/Process/BacktestResultSerializer.cpp
+)
+target_compile_features(nikaido_engine PRIVATE cxx_std_23)
+target_include_directories(nikaido_engine PRIVATE
+    api/include
+    platform/ffi/include
+    platform/strategy/include
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${ormpp_SOURCE_DIR}"
+    "${ormpp_SOURCE_DIR}/ormpp"
+)
+target_link_libraries(nikaido_engine PRIVATE nikaido_native)
+add_dependencies(nikaido_engine nikaido_strategy_builtin)
+nikaido_configure_cpp_target(nikaido_engine)
+set_target_properties(nikaido_engine PROPERTIES
+    OUTPUT_NAME nikaido-engine
+    RUNTIME_OUTPUT_DIRECTORY "${NIKAIDO_ENGINE_OUTPUT_DIRECTORY}"
 )
 
 if(BUILD_TESTING)
@@ -134,6 +201,31 @@ if(BUILD_TESTING)
     add_test(
         NAME nikaido_backtest_api_integration_tests
         COMMAND nikaido_backtest_api_integration_tests
+    )
+
+    add_executable(
+        nikaido_backtest_result_serializer_tests
+        modules/backtest/tests/backtest_result_serializer_tests.cpp
+        modules/backtest/Process/BacktestResultSerializer.cpp
+    )
+    nikaido_configure_cpp_target(nikaido_backtest_result_serializer_tests)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(nikaido_backtest_result_serializer_tests PRIVATE -UNDEBUG)
+    endif()
+    target_include_directories(nikaido_backtest_result_serializer_tests
+        PRIVATE
+            api/include
+            platform/ffi/include
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    target_include_directories(nikaido_backtest_result_serializer_tests SYSTEM
+        PRIVATE
+            "${ormpp_SOURCE_DIR}"
+            "${ormpp_SOURCE_DIR}/ormpp"
+    )
+    add_test(
+        NAME nikaido_backtest_result_serializer_tests
+        COMMAND nikaido_backtest_result_serializer_tests
     )
 
     add_executable(
@@ -240,14 +332,112 @@ if(BUILD_TESTING)
         nikaido_evaluation_tests
         modules/evaluation/tests/monte_carlo_tests.cpp
         modules/evaluation/Process/MonteCarlo.cpp
+        modules/evaluation/Process/PerformanceMetrics.cpp
+        modules/evaluation/Process/FluctuationStressMetrics.cpp
+        modules/evaluation/Process/OverallEvaluation.cpp
+        modules/evaluation/Process/PersistedEvaluationPage.cpp
+        modules/evaluation/Process/SpreadStress.cpp
     )
     nikaido_configure_cpp_target(nikaido_evaluation_tests)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(nikaido_evaluation_tests PRIVATE -UNDEBUG)
+    endif()
     target_include_directories(nikaido_evaluation_tests
         PRIVATE
             platform/ffi/include
             "${CMAKE_CURRENT_SOURCE_DIR}"
     )
+    target_include_directories(nikaido_evaluation_tests SYSTEM PRIVATE
+        "${ormpp_SOURCE_DIR}"
+        "${ormpp_SOURCE_DIR}/ormpp"
+    )
     add_test(NAME nikaido_evaluation_tests COMMAND nikaido_evaluation_tests)
+
+    add_executable(
+        nikaido_overall_evaluation_tests
+        modules/evaluation/tests/overall_evaluation_tests.cpp
+        modules/evaluation/Process/OverallEvaluation.cpp
+        modules/evaluation/Process/MonteCarlo.cpp
+        modules/evaluation/Process/PerformanceMetrics.cpp
+    )
+    nikaido_configure_cpp_target(nikaido_overall_evaluation_tests)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(nikaido_overall_evaluation_tests PRIVATE -UNDEBUG)
+    endif()
+    target_include_directories(nikaido_overall_evaluation_tests
+        PRIVATE
+            platform/ffi/include
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    target_include_directories(nikaido_overall_evaluation_tests SYSTEM PRIVATE
+        "${ormpp_SOURCE_DIR}"
+        "${ormpp_SOURCE_DIR}/ormpp"
+    )
+    add_test(
+        NAME nikaido_overall_evaluation_tests
+        COMMAND nikaido_overall_evaluation_tests
+    )
+
+    add_executable(
+        nikaido_persisted_evaluation_page_tests
+        modules/evaluation/tests/persisted_evaluation_page_tests.cpp
+        modules/evaluation/Process/PersistedEvaluationPage.cpp
+        modules/evaluation/Process/PerformanceMetrics.cpp
+    )
+    nikaido_configure_cpp_target(nikaido_persisted_evaluation_page_tests)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(nikaido_persisted_evaluation_page_tests PRIVATE -UNDEBUG)
+    endif()
+    target_include_directories(nikaido_persisted_evaluation_page_tests
+        PRIVATE
+            platform/ffi/include
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    target_include_directories(nikaido_persisted_evaluation_page_tests SYSTEM
+        PRIVATE
+            "${ormpp_SOURCE_DIR}"
+            "${ormpp_SOURCE_DIR}/ormpp"
+    )
+    add_test(
+        NAME nikaido_persisted_evaluation_page_tests
+        COMMAND nikaido_persisted_evaluation_page_tests
+    )
+
+    add_executable(
+        nikaido_evaluation_repository_tests
+        modules/evaluation/tests/evaluation_result_repository_tests.cpp
+        modules/evaluation/Repository/EvaluationResultRepository.cpp
+        modules/evaluation/Process/PerformanceMetrics.cpp
+        modules/evaluation/Process/FluctuationStressMetrics.cpp
+        modules/evaluation/Process/SpreadStress.cpp
+    )
+    nikaido_configure_cpp_target(nikaido_evaluation_repository_tests)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(nikaido_evaluation_repository_tests PRIVATE -UNDEBUG)
+    endif()
+    target_compile_definitions(nikaido_evaluation_repository_tests
+        PRIVATE
+            ORMPP_ENABLE_MYSQL
+            ORMPP_ENABLE_SQLITE3
+            NIKAIDO_ENABLE_SQLITE_REPOSITORY_TESTS
+    )
+    target_include_directories(nikaido_evaluation_repository_tests
+        PRIVATE
+            platform/ffi/include
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    target_include_directories(nikaido_evaluation_repository_tests SYSTEM
+        PRIVATE
+            "${ormpp_SOURCE_DIR}"
+            "${ormpp_SOURCE_DIR}/ormpp"
+    )
+    target_link_libraries(nikaido_evaluation_repository_tests
+        PRIVATE PkgConfig::MARIADB SQLite::SQLite3
+    )
+    add_test(
+        NAME nikaido_evaluation_repository_tests
+        COMMAND nikaido_evaluation_repository_tests
+    )
 
     add_executable(
         nikaido_events_runner_tests

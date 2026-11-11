@@ -7,6 +7,7 @@ namespace App\Feature\Evaluation\Process;
 use App\Feature\Evaluation\Data\Analysis\BacktestAnalysisInput;
 use App\Feature\Evaluation\Data\SpreadStressTestResult;
 use App\Feature\Evaluation\Data\SpreadStressTestTradeResult;
+use App\Platform\Native\NativeEngine;
 use Exact\Collection\Vec;
 use InvalidArgumentException;
 use Nikaido\Strategy\Enums\StrategySignal;
@@ -14,6 +15,74 @@ use UnexpectedValueException;
 
 final class SpreadStressTestProcess
 {
+    public function __construct(
+        private readonly ?NativeEngine $native = null,
+    ) {}
+
+    /**
+     * @param  array<string, mixed>|null  $configuration
+     * @param  array<string, mixed>  $result
+     */
+    public function executePersisted(
+        int $runId,
+        ?int $pairRunId,
+        float $additionPips,
+        bool $synthetic,
+        ?array $configuration = null,
+        ?string $marketTypeName = null,
+    ): SpreadStressTestResult {
+        $result = ($this->native ?? new NativeEngine)->evaluate('persisted_spread_stress', [
+            'run_id' => $runId,
+            'pair_run_id' => $pairRunId ?? 0,
+            'addition_pips' => $additionPips,
+            'synthetic' => $synthetic,
+            'configuration_json' => json_encode(
+                $configuration ?? [],
+                JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION,
+            ),
+            'market_type_name' => $marketTypeName ?? '',
+            'output_capacity_limit' => 32 * 1024 * 1024,
+        ]);
+        if (! is_array($result['trades'] ?? null)) {
+            throw new UnexpectedValueException('Native spread stress returned invalid trade details.');
+        }
+        $trades = Vec::empty();
+        foreach ($result['trades'] as $trade) {
+            if (! is_array($trade)) {
+                throw new UnexpectedValueException('Native spread stress returned an invalid trade.');
+            }
+            $trades = $trades->append(new SpreadStressTestTradeResult(
+                orderId: (int) $trade['order_id'],
+                pair: $trade['pair'] === null ? null : (string) $trade['pair'],
+                entrySpreadPips: $trade['entry_spread_pips'] === null ? null : (float) $trade['entry_spread_pips'],
+                minimumSpreadPips: $trade['minimum_spread_pips'] === null ? null : (float) $trade['minimum_spread_pips'],
+                maximumSpreadPips: $trade['maximum_spread_pips'] === null ? null : (float) $trade['maximum_spread_pips'],
+                scenarioMinimumSpreadPips: $trade['scenario_minimum_spread_pips'] === null ? null : (float) $trade['scenario_minimum_spread_pips'],
+                scenarioMaximumSpreadPips: $trade['scenario_maximum_spread_pips'] === null ? null : (float) $trade['scenario_maximum_spread_pips'],
+                additionalEntryCost: (float) $trade['additional_entry_cost'],
+                additionalExitCost: (float) $trade['additional_exit_cost'],
+                stopLossTouched: (bool) $trade['stop_loss_touched'],
+                stopLossTriggeredBySpread: (bool) $trade['stop_loss_triggered_by_spread'],
+                baselineProfitLoss: $trade['baseline_profit_loss'] === null ? null : (float) $trade['baseline_profit_loss'],
+                scenarioProfitLoss: $trade['scenario_profit_loss'] === null ? null : (float) $trade['scenario_profit_loss'],
+                synthetic: (bool) $trade['synthetic'],
+            ));
+        }
+
+        return new SpreadStressTestResult(
+            additionPips: (float) $result['addition_pips'],
+            synthetic: (bool) $result['synthetic'],
+            tradesWithObservedSpread: (int) $result['trades_with_observed_spread'],
+            additionalEntryCost: (float) $result['additional_entry_cost'],
+            additionalExitCost: (float) $result['additional_exit_cost'],
+            baselineNetProfitLoss: (float) $result['baseline_net_profit_loss'],
+            scenarioNetProfitLoss: (float) $result['scenario_net_profit_loss'],
+            stopLossTouchedCount: (int) $result['stop_loss_touched_count'],
+            stopLossTriggeredBySpreadCount: (int) $result['stop_loss_triggered_by_spread_count'],
+            trades: $trades,
+        );
+    }
+
     public function execute(
         BacktestAnalysisInput $input,
         float $additionPips,

@@ -17,9 +17,17 @@ use App\Feature\Evaluation\Process\BacktestClusterAnalysisProcess;
 use App\Feature\Evaluation\Process\FluctuationStressTestProcess;
 use App\Feature\Evaluation\Process\MonteCarloSimulationProcess;
 use App\Feature\Evaluation\Process\SpreadStressTestProcess;
+use App\Platform\Native\EvaluationWorkloadLimitExceeded;
+use App\Platform\Native\InvalidPersistedEvaluationTrade;
+use App\Platform\Native\InvalidPersistedMonteCarloConfiguration;
+use App\Platform\Native\InvalidPersistedStressTestInput;
+use App\Platform\Native\NativeEngine;
+use App\Platform\Native\NoClosedEvaluationTrades;
+use App\Platform\Native\NoObservedSpread;
+use App\Platform\Native\NoPersistedEvaluationResults;
 use Exact\Collection\Vec;
-use Exact\Query\Query;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 class AnalyzeBacktestResultsAction
 {
@@ -28,32 +36,73 @@ class AnalyzeBacktestResultsAction
         private readonly MonteCarloSimulationProcess $runMonteCarlo,
         private readonly BacktestClusterAnalysisProcess $analyzeCluster,
         private readonly SpreadStressTestProcess $runSpreadStress,
+        private readonly NativeEngine $native = new NativeEngine,
     ) {}
 
     public function execute(
         BacktestAnalysisInput $input,
         BacktestAnalysisOptions $options,
+        ?array $persistedPerformanceMetrics = null,
+        ?array $persistedSource = null,
     ): BacktestResultsAnalysis {
         $stressTest = $options->stressParameter->map(
-            fn (float $parameter): FluctuationStressTestResult => $this->runStressTest
-                ->execute(
+            function (float $parameter) use ($input, $persistedSource): FluctuationStressTestResult {
+                if ($persistedSource !== null) {
+                    try {
+                        return $this->runStressTest->executePersistedPair(
+                            $persistedSource['runId'],
+                            $persistedSource['pairRunId'],
+                            $parameter,
+                            $persistedSource['configuration'] ?? null,
+                            $persistedSource['marketTypeName'] ?? null,
+                        );
+                    } catch (NoPersistedEvaluationResults $exception) {
+                        throw new NotFoundHttpException('Persisted pair result was not found.', $exception);
+                    } catch (InvalidPersistedStressTestInput $exception) {
+                        throw ValidationException::withMessages(['stress_parameter' => $exception->getMessage()]);
+                    }
+                }
+
+                return $this->runStressTest->execute(
                     $input->stressTestInput->getOrElseThrow(
                         new \LogicException('Stress-test input must be parsed when a stress parameter is provided.'),
                     ),
                     $parameter,
-                ),
+                );
+            },
         );
         $monteCarlo = $options->monteCarloConfig->map(
-            fn (MonteCarloSimulationConfig $config): MonteCarloSimulationResult => $this->runMonteCarloAnalysis($input->orders, $config),
+            fn (MonteCarloSimulationConfig $config): MonteCarloSimulationResult => $this->runMonteCarloAnalysis(
+                $input->orders,
+                $config,
+                $persistedSource,
+            ),
         );
         $spreadStressTest = $options->spreadAdditionPips->map(
-            function (float $additionPips) use ($input, $options): SpreadStressTestResult {
+            function (float $additionPips) use ($input, $options, $persistedSource): SpreadStressTestResult {
                 try {
+                    if ($persistedSource !== null) {
+                        return $this->runSpreadStress->executePersisted(
+                            $persistedSource['runId'],
+                            $persistedSource['pairRunId'],
+                            $additionPips,
+                            $options->syntheticSpread,
+                            $persistedSource['configuration'] ?? null,
+                            $persistedSource['marketTypeName'] ?? null,
+                        );
+                    }
+
                     return $this->runSpreadStress->execute(
                         $input,
                         $additionPips,
                         $options->syntheticSpread,
                     );
+                } catch (NoPersistedEvaluationResults $exception) {
+                    throw new NotFoundHttpException('Persisted pair result was not found.', $exception);
+                } catch (NoObservedSpread|EvaluationWorkloadLimitExceeded $exception) {
+                    throw ValidationException::withMessages([
+                        'spread_addition_pips' => $exception->getMessage(),
+                    ]);
                 } catch (\UnexpectedValueException $exception) {
                     throw ValidationException::withMessages([
                         'spread_addition_pips' => $exception->getMessage(),
@@ -62,7 +111,7 @@ class AnalyzeBacktestResultsAction
             },
         );
         $cluster = $this->analyzeCluster->execute($input, $options);
-        $performanceMetrics = $this->performanceMetrics($input);
+        $performanceMetrics = $persistedPerformanceMetrics ?? $this->performanceMetrics($input);
 
         return new BacktestResultsAnalysis(
             decisions: $cluster->decisions,
@@ -85,6 +134,105 @@ class AnalyzeBacktestResultsAction
     }
 
     /**
+     * Run optional persisted-pair analyses without constructing complete
+     * histories in PHP. The persisted page operation supplies the page data.
+     *
+     * @param  array{runId: int, pairRunId: int|null, configuration?: array<string, mixed>, marketTypeName?: string}  $persistedSource
+     * @return array{stressTest: ?array<string, mixed>, spreadStressTest: ?array<string, mixed>, monteCarlo: ?array<string, mixed>}
+     */
+    public function executePersistedOptionalAnalyses(
+        BacktestAnalysisOptions $options,
+        array $persistedSource,
+    ): array {
+        $pairRunId = $persistedSource['pairRunId'];
+        $nativePairRunId = $pairRunId ?? 0;
+
+        $stressTest = $options->stressParameter->map(
+            function (float $parameter) use ($persistedSource, $nativePairRunId): FluctuationStressTestResult {
+                try {
+                    return $this->runStressTest->executePersistedPair(
+                        $persistedSource['runId'],
+                        $nativePairRunId,
+                        $parameter,
+                        $persistedSource['configuration'] ?? null,
+                        $persistedSource['marketTypeName'] ?? null,
+                    );
+                } catch (NoPersistedEvaluationResults $exception) {
+                    throw new NotFoundHttpException('Persisted pair result was not found.', $exception);
+                } catch (InvalidPersistedStressTestInput $exception) {
+                    throw ValidationException::withMessages(['stress_parameter' => $exception->getMessage()]);
+                }
+            },
+        );
+        $monteCarlo = $options->monteCarloConfig->map(
+            function (MonteCarloSimulationConfig $config) use ($persistedSource, $pairRunId): MonteCarloSimulationResult {
+                try {
+                    if ($pairRunId === null) {
+                        return $this->runMonteCarlo->executePersistedOverall(
+                            $persistedSource['runId'],
+                            $persistedSource['configuration'] ?? [],
+                            $persistedSource['marketTypeName'] ?? '',
+                            $config,
+                        );
+                    }
+
+                    return $this->runMonteCarlo->executePersistedPair(
+                        $persistedSource['runId'],
+                        $pairRunId,
+                        $config,
+                    );
+                } catch (NoPersistedEvaluationResults $exception) {
+                    throw new NotFoundHttpException('Persisted evaluation results were not found.', $exception);
+                } catch (NoClosedEvaluationTrades $exception) {
+                    throw ValidationException::withMessages(['monte_carlo' => $exception->getMessage()]);
+                } catch (InvalidPersistedEvaluationTrade $exception) {
+                    throw ValidationException::withMessages(['monte_carlo' => $exception->getMessage()]);
+                } catch (InvalidPersistedMonteCarloConfiguration $exception) {
+                    throw ValidationException::withMessages(['trades_per_simulation' => $exception->getMessage()]);
+                } catch (EvaluationWorkloadLimitExceeded $exception) {
+                    throw ValidationException::withMessages(['simulation_count' => $exception->getMessage()]);
+                }
+            },
+        );
+        $spreadStressTest = $options->spreadAdditionPips->map(
+            function (float $additionPips) use ($options, $persistedSource, $pairRunId): SpreadStressTestResult {
+                try {
+                    return $this->runSpreadStress->executePersisted(
+                        $persistedSource['runId'],
+                        $pairRunId,
+                        $additionPips,
+                        $options->syntheticSpread,
+                        $persistedSource['configuration'] ?? null,
+                        $persistedSource['marketTypeName'] ?? null,
+                    );
+                } catch (NoPersistedEvaluationResults $exception) {
+                    throw new NotFoundHttpException('Persisted pair result was not found.', $exception);
+                } catch (NoObservedSpread|EvaluationWorkloadLimitExceeded $exception) {
+                    throw ValidationException::withMessages([
+                        'spread_addition_pips' => $exception->getMessage(),
+                    ]);
+                } catch (\UnexpectedValueException $exception) {
+                    throw ValidationException::withMessages([
+                        'spread_addition_pips' => $exception->getMessage(),
+                    ]);
+                }
+            },
+        );
+
+        return [
+            'stressTest' => $stressTest->map(
+                static fn (FluctuationStressTestResult $result): array => $result->toArray(),
+            )->getOrNull(),
+            'spreadStressTest' => $spreadStressTest->map(
+                static fn (SpreadStressTestResult $result): array => $result->toArray(),
+            )->getOrNull(),
+            'monteCarlo' => $monteCarlo->map(
+                static fn (MonteCarloSimulationResult $result): array => $result->toArray(),
+            )->getOrNull(),
+        ];
+    }
+
+    /**
      * Drawdown statistics use realized equity after each exit fill and include
      * only observations below the running all-time high for average and median.
      *
@@ -98,118 +246,91 @@ class AnalyzeBacktestResultsAction
      */
     private function performanceMetrics(BacktestAnalysisInput $input): array
     {
-        $eligibleOrders = Query::from($input->orders)
-            ->filter(static fn (BacktestAnalysisOrder $order): bool => ! $order->portfolioEntryRejected);
-        $closedTrades = $eligibleOrders
-            ->filter(static fn (BacktestAnalysisOrder $order): bool => $order->closeDate->isSome()
-                && $order->profitLoss->isSome())
-            ->execute();
-        $closedTradeCount = $closedTrades->count();
-        $grossProfit = Query::from($closedTrades)
-            ->filter(static fn (BacktestAnalysisOrder $order): bool => $order->profitLoss->getOrElse(0.0) > 0)
-            ->sum(static fn (BacktestAnalysisOrder $order): float => $order->profitLoss->getOrElse(0.0));
-        $grossLoss = Query::from($closedTrades)
-            ->filter(static fn (BacktestAnalysisOrder $order): bool => $order->profitLoss->getOrElse(0.0) < 0)
-            ->sum(static fn (BacktestAnalysisOrder $order): float => abs($order->profitLoss->getOrElse(0.0)));
-
-        $indexedOrders = $input->orders->enumerate();
-        $exitFillMovements = Query::from($indexedOrders)
-            ->filter(static fn (array $indexedOrder): bool => ! $indexedOrder[1]->portfolioEntryRejected
-                && $indexedOrder[1]->exitFills->isNotEmpty())
-            ->flatMap(static function (array $indexedOrder): Vec {
-                [$orderIndex, $order] = $indexedOrder;
-
-                return Query::from($order->exitFills->enumerate())
-                    ->filter(static fn (array $indexedFill): bool => $indexedFill[1]->capitalAfter->isSome())
-                    ->select(static fn (array $indexedFill): array => [
-                        'date' => $indexedFill[1]->date->instant,
-                        'orderIndex' => $orderIndex,
-                        'fillIndex' => $indexedFill[0],
-                        'capital' => $indexedFill[1]->capitalAfter->getOrElse(0.0),
-                    ])
-                    ->execute();
-            })
-            ->execute();
-        $closedOrderMovements = Query::from($indexedOrders)
-            ->filter(static fn (array $indexedOrder): bool => ! $indexedOrder[1]->portfolioEntryRejected
-                && $indexedOrder[1]->exitFills->isEmpty()
-                && $indexedOrder[1]->closeDate->isSome()
-                && $indexedOrder[1]->capitalAfterClose->isSome())
-            ->select(static fn (array $indexedOrder): array => [
-                'date' => $indexedOrder[1]->closeDate
-                    ->getOrElseThrow(new \LogicException('A closed order must have a closing date.'))
-                    ->instant,
-                'orderIndex' => $indexedOrder[0],
-                'fillIndex' => 0,
-                'capital' => $indexedOrder[1]->capitalAfterClose->getOrElse(0.0),
-            ])
-            ->execute();
-        $equityMovements = Query::from($exitFillMovements)
-            ->unionAll($closedOrderMovements)
-            ->orderBy(static fn (array $movement) => $movement['date'])
-            ->thenBy(static fn (array $movement): int => $movement['orderIndex'])
-            ->thenBy(static fn (array $movement): int => $movement['fillIndex'])
-            ->execute();
-        $drawdownState = Query::from($equityMovements)->fold(
-            [
-                'peakCapital' => $input->initialCapital,
-                'drawdowns' => Vec::empty(),
-                'maximumDrawdownPercent' => 0.0,
-            ],
-            static function (array $state, array $movement): array {
-                $capital = $movement['capital'];
-                $peakCapital = $state['peakCapital'];
-                if ($capital >= $peakCapital) {
-                    return [
-                        ...$state,
-                        'peakCapital' => $capital,
+        $trades = [];
+        $movements = [];
+        foreach ($input->orders->enumerate() as [$orderIndex, $order]) {
+            $trades[] = [
+                'profit_loss' => $order->profitLoss->getOrElse(0.0),
+                'has_profit_loss' => $order->profitLoss->isSome(),
+                'is_closed' => $order->closeDate->isSome(),
+                'portfolio_entry_rejected' => $order->portfolioEntryRejected,
+            ];
+            if ($order->exitFills->isNotEmpty()) {
+                foreach ($order->exitFills->enumerate() as [$fillIndex, $fill]) {
+                    if ($fill->capitalAfter->isNone()) {
+                        continue;
+                    }
+                    $movements[] = [
+                        'timestamp_micros' => $this->timestampMicros($fill->date->instant),
+                        'order_index' => $orderIndex,
+                        'fill_index' => $fillIndex,
+                        'capital_after' => $fill->capitalAfter->getOrElse(0.0),
+                        'portfolio_entry_rejected' => $order->portfolioEntryRejected,
                     ];
                 }
-                if ($peakCapital <= 0) {
-                    return $state;
-                }
 
-                $drawdownPercent = ($peakCapital - $capital) / $peakCapital * 100;
-
-                return [
-                    ...$state,
-                    'drawdowns' => $state['drawdowns']->append($drawdownPercent),
-                    'maximumDrawdownPercent' => max($state['maximumDrawdownPercent'], $drawdownPercent),
+                continue;
+            }
+            if ($order->closeDate->isSome() && $order->capitalAfterClose->isSome()) {
+                $closeDate = $order->closeDate->getOrElseThrow(
+                    new \LogicException('A closed order must have a closing date.'),
+                );
+                $movements[] = [
+                    'timestamp_micros' => $this->timestampMicros($closeDate->instant),
+                    'order_index' => $orderIndex,
+                    'fill_index' => 0,
+                    'capital_after' => $order->capitalAfterClose->getOrElse(0.0),
+                    'portfolio_entry_rejected' => $order->portfolioEntryRejected,
                 ];
-            },
-        );
-        $sortedDrawdowns = Query::from($drawdownState['drawdowns'])
-            ->sortBy(static fn (float $drawdown): float => $drawdown)
-            ->execute();
-        $drawdownCount = $sortedDrawdowns->count();
-        $middle = intdiv($drawdownCount, 2);
-        $medianDrawdownPercent = match (true) {
-            $drawdownCount === 0 => 0.0,
-            $drawdownCount % 2 === 1 => $sortedDrawdowns->at($middle),
-            default => ($sortedDrawdowns->at($middle - 1) + $sortedDrawdowns->at($middle)) / 2,
-        };
-        $averageDrawdownPercent = Query::from($drawdownState['drawdowns'])
-            ->average()
-            ->getOrElse(0.0);
+            }
+        }
 
-        return [
-            'profitFactor' => match (true) {
-                $closedTradeCount === 0 => null,
-                $grossLoss > 0 => $grossProfit / $grossLoss,
-                $grossProfit > 0 => INF,
-                default => null,
-            },
-            'closedTradeCount' => $closedTradeCount,
-            'averageDrawdownPercent' => $averageDrawdownPercent,
-            'maximumDrawdownPercent' => $drawdownState['maximumDrawdownPercent'],
-            'medianDrawdownPercent' => $medianDrawdownPercent,
-        ];
+        return $this->native->evaluate('performance_metrics', [
+            'initial_capital' => $input->initialCapital,
+            'trades' => $trades,
+            'movements' => $movements,
+        ]);
+    }
+
+    private function timestampMicros(\DateTimeImmutable $timestamp): int
+    {
+        return (int) $timestamp->format('U') * 1_000_000 + (int) $timestamp->format('u');
     }
 
     private function runMonteCarloAnalysis(
         Vec $orders,
         MonteCarloSimulationConfig $config,
+        ?array $persistedSource,
     ): MonteCarloSimulationResult {
+        if ($persistedSource !== null) {
+            try {
+                if ($persistedSource['pairRunId'] === null) {
+                    return $this->runMonteCarlo->executePersistedOverall(
+                        $persistedSource['runId'],
+                        $persistedSource['configuration'] ?? [],
+                        $persistedSource['marketTypeName'] ?? '',
+                        $config,
+                    );
+                }
+
+                return $this->runMonteCarlo->executePersistedPair(
+                    $persistedSource['runId'],
+                    $persistedSource['pairRunId'],
+                    $config,
+                );
+            } catch (NoPersistedEvaluationResults $exception) {
+                throw new NotFoundHttpException('Persisted evaluation results were not found.', $exception);
+            } catch (NoClosedEvaluationTrades $exception) {
+                throw ValidationException::withMessages(['monte_carlo' => $exception->getMessage()]);
+            } catch (InvalidPersistedEvaluationTrade $exception) {
+                throw ValidationException::withMessages(['monte_carlo' => $exception->getMessage()]);
+            } catch (InvalidPersistedMonteCarloConfiguration $exception) {
+                throw ValidationException::withMessages(['trades_per_simulation' => $exception->getMessage()]);
+            } catch (EvaluationWorkloadLimitExceeded $exception) {
+                throw ValidationException::withMessages(['simulation_count' => $exception->getMessage()]);
+            }
+        }
+
         $closedTrades = $orders
             ->filter(static fn (BacktestAnalysisOrder $order): bool => $order->closeDate->isSome());
         if ($closedTrades->isEmpty()) {

@@ -8,7 +8,6 @@ use App\Feature\Backtest\Config\UnfilledOrderPolicy;
 use App\Feature\Backtest\Data\MarketTypeBacktests\PortfolioCapitalEvent;
 use App\Feature\Backtest\Data\MarketTypeBacktests\PortfolioCapitalSynchronizationResult;
 use App\Feature\Backtest\Data\MarketTypeBacktests\PortfolioManagedOrder;
-use App\Platform\Native\NativeKernel;
 use Exact\Collection\Vec;
 use Exact\Type\Option\Option;
 use Gauss\Number\Number;
@@ -16,10 +15,6 @@ use InvalidArgumentException;
 
 class PortfolioCapitalSynchronizationProcess
 {
-    public function __construct(
-        private readonly ?NativeKernel $native = null,
-    ) {}
-
     /**
      * @param  Vec<PortfolioManagedOrder>  $orders
      * @param  list<array{date: string, pair: string, order_id: int, order_index: int, amount: float}>  $cashFlows
@@ -475,12 +470,38 @@ class PortfolioCapitalSynchronizationProcess
      */
     private function orderedEvents(Vec $events, bool $portfolioOrdering): Vec
     {
-        $ordered = Vec::empty();
-        foreach (($this->native ?? new NativeKernel)->sortPortfolioEvents($events, $portfolioOrdering) as $index) {
-            $ordered = $ordered->append($events->at($index));
-        }
+        $pairs = array_values(array_unique(array_map(
+            static fn (PortfolioCapitalEvent $event): string => $event->pair,
+            $events->toArray(),
+        )));
+        sort($pairs, SORT_STRING);
+        $pairRanks = array_flip($pairs);
+        $ordered = $events->toArray();
+        usort($ordered, static function (PortfolioCapitalEvent $left, PortfolioCapitalEvent $right) use ($portfolioOrdering, $pairRanks): int {
+            $leftDate = (int) str_replace(['-', ' ', ':'], '', $left->date);
+            $rightDate = (int) str_replace(['-', ' ', ':'], '', $right->date);
+            if ($leftDate !== $rightDate) {
+                return $leftDate <=> $rightDate;
+            }
+            if ($portfolioOrdering && $left->isExit !== $right->isExit) {
+                return $left->isExit ? -1 : 1;
+            }
+            if ($portfolioOrdering && $left->isEntryFill !== $right->isEntryFill) {
+                return $left->isEntryFill ? 1 : -1;
+            }
+            $pairRank = $pairRanks[$left->pair] <=> $pairRanks[$right->pair];
+            if ($pairRank !== 0) {
+                return $pairRank;
+            }
+            $orderId = $left->orderId <=> $right->orderId;
+            if ($orderId !== 0) {
+                return $orderId;
+            }
 
-        return $ordered;
+            return $left->sequence <=> $right->sequence;
+        });
+
+        return Vec::fromArray($ordered);
     }
 
     /** @param array<string, float> $costs */

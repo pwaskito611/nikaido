@@ -31,7 +31,7 @@
             <div class="panel-top"><div><span class="eyebrow">TEST PARAMETERS</span><h2>Backtest setup</h2></div><span class="card-index">ENGINE / SINGLE OR PARALLEL</span></div>
             <div class="form-section">
                 <span class="form-section-number">01</span><div class="form-section-body">
-                    <h3>Choose a test type</h3><p>Run a single market pair or all eligible pairs in one or all categories in parallel.</p>
+                    <h3>Choose a test type</h3><p>Run a single market pair or all eligible pairs in one or all categories. Every run is saved and processed by the background queue.</p>
                     <label class="field-label" for="test_type">Test type <span>*</span></label>
                     <select class="text-input" id="test_type" name="test_type" required>
                         <option value="specific_pair" @selected(old('test_type', 'specific_pair') === 'specific_pair')>Specific pair test</option>

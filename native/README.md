@@ -48,10 +48,9 @@ Carlo calculation; broader evaluation workflows remain in Laravel.
 
 `api/` owns the thin versioned request envelope and module dispatcher.
 `modules/<feature>/Action/` provides module entry points; Actions orchestrate
-the feature's existing processes. The API currently routes single-pair
-backtest execution and Monte Carlo evaluation.
-`platform/ffi/` owns the C-compatible boundary declarations, the remaining
-compatibility operations, preload integration, and ABI-level tests.
+the feature's existing processes. The API routes backtest and evaluation
+operations used by the standalone engine.
+`platform/ffi/` owns the C-compatible ABI declarations and ABI-level tests.
 `cmake/` contains shared native build configuration.
 Shared numerical primitives live under `shared/`; the built-in strategy remains
 independent of Laravel in `src/`. Backtest database access belongs in the
@@ -61,12 +60,14 @@ must not call Laravel, PHP, or HTTP services during execution.
 
 `modules/backtest/Repository/BacktestDataRepository` provides ORM queries for
 market-pair contract data, up to 200 warm-up candles, the selected candle
-range, and eligible cash flows. The Laravel adapter sends the resolved MySQL
-connection, pair/timeframe IDs, date range, and execution config in one FFI
-request. Native loads the snapshot and completes the simulation without further
-PHP communication. The returned C ABI still transfers candle, decision, order,
-fill, cash-flow, and summary arrays to PHP; Native result persistence and a
-summary-only return contract remain incomplete.
+range, and eligible cash flows. Laravel starts `native/output/nikaido-engine`
+as a child process and passes a private JSON configuration file. For
+database-backed operations, Laravel passes its resolved connection through
+that mode-0600 file; the engine loads data and executes native actions, then
+returns a versioned JSON response. A queued market-type run includes its
+pair-run ID; native code stores the result JSON and updates the run records.
+Non-persisted runs return the same serialized result payload directly to the
+API. Laravel does not use the PHP FFI extension.
 
 ## Build and tests
 
@@ -74,35 +75,41 @@ Run the C++23 build and native tests from the repository root:
 
 ```sh
 cmake -S native -B native/build-clang23 -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++-23
-cmake --build native/build-clang23 --parallel
+cmake --build native/build-clang23 --parallel 2
 ctest --test-dir native/build-clang23 --output-on-failure
 ```
 
-The normal project setup builds and validates the library before migrating the
+The normal project setup builds and validates the engine before migrating the
 database:
 
 ```sh
 php artisan nikaido:setup
 ```
 
-This command requires CMake, Clang 23 or newer, and PHP's FFI extension. It
-creates `.env` from `.env.example` when needed, creates the configured SQLite
-file when applicable, generates an application key if missing, builds and
-loads the native library, then runs Laravel migrations with `--force`.
+`nikaido:build` requires CMake and Clang 23 or newer. Setup creates `.env` from
+`.env.example` when needed, creates the configured SQLite
+file when applicable, generates an application key if missing, builds and tests
+the native engine using at most two parallel compile jobs, then runs Laravel
+migrations with `--force`.
 
-The build writes
-`native/output/libnikaido_backtest_engine.so` and generates
-`native/output/nikaido_native_ffi.h`. Build outputs are ignored by Git and
-must be built for the target operating system and CPU. Do not copy a binary
-built on a different deployment image. Override the compiler with
-`NIKAIDO_CXX_COMPILER` and the library location with `NIKAIDO_NATIVE_LIBRARY`.
-The generated FFI header embeds that library path.
+The build writes `native/output/nikaido-engine`,
+`native/output/libnikaido_backtest_engine.so`, and
+`native/output/libnikaido_strategy_builtin.so`. Build outputs are ignored by
+Git and must be built for the target operating system and CPU. Do not copy a
+binary built on a different deployment image. Override the compiler with
+`NIKAIDO_CXX_COMPILER`; configure the executable and plugin paths with
+`NIKAIDO_NATIVE_ENGINE` and `NIKAIDO_STRATEGY_LIBRARY`.
 
-The built-in single-pair backtest path requires the native runtime and does not
-fall back to PHP execution. Run `php artisan nikaido:setup` again after changing
-native sources or building for a different deployment image.
+The engine accepts the `backtest` and `evaluation` commands with configuration
+schema version 1. Each command receives `--key <key> --config <file>`. The
+selected strategy is loaded through the
+versioned strategy-plugin ABI; `NIKAIDO_STRATEGY_LIBRARY` can select another
+compatible plugin without rebuilding the engine. The built-in backtest path
+does not fall back to PHP execution. Run `php artisan nikaido:build` after
+changing native sources or building for a different deployment image.
 
-ABI version 33 adds a database-backed backtest operation to the versioned
+API version 3 provides the database-backed backtest and evaluation operations
+in the versioned internal C API request envelope:
 binary request envelope:
 
 ```c
@@ -114,17 +121,21 @@ int32_t nikaido_execute(const NkbApiRequest* request,
 and the exact size of a typed input record. `NkbApiResponse` points to a
 caller-owned typed output record and its capacity. All referenced buffers remain
 owned by the caller and must remain valid until the synchronous call returns.
-No callbacks or PHP communication occur during execution. Module and operation
-identifiers currently route `backtest/run` to `BacktestAction` and
-`evaluation/run` to `EvaluationAction`.
+No callbacks or PHP communication occur during execution. The CLI exposes the
+JSON contract to PHP and invokes this C API internally. Each module and
+operation pair routes to its own Action use case; `backtest/run` is handled by
+`RunBacktestAction`, the database-backed backtest operation by
+`RunDatabaseBacktestAction`, and `evaluation/run` by `RunMonteCarloAction`.
 
-The backtest action receives complete candle/configuration/cash-flow buffers
-and capacity-sized output arrays. The runtime generates seven intrabar
+The backtest action receives database identifiers, execution configuration,
+and capacity-sized output arrays. The runtime loads the candle/cash-flow
+snapshot and generates seven intrabar
 decisions per candle using the built-in strategy, simulates entries, positions,
 exits, partial fills, margin, slippage, trade costs, cash flows, and capital in
 C++, and returns typed decision/order/fill/cash-flow rows plus summary totals
 and counts. The Monte Carlo action likewise receives bulk trade arrays and
-returns a caller-sized result array. Results are typed binary records, not JSON.
+returns a caller-sized result array. The internal C API uses typed binary records; the CLI serializes its result as
+versioned JSON.
 
 Decision capacity is `7 * candle_count`, order capacity must cover
 `candle_count`, and fill capacity must cover `2 * candle_count` when partial
@@ -137,9 +148,8 @@ declared in `nikaido_native.h`.
 The active schedule gates new entries, while existing orders continue to be
 filled and closed outside that schedule.
 
-The single-pair backtest Action now uses only `nikaido_execute` for execution;
-the PHP adapter performs no per-event FFI calls. Other native consumers still
-use existing utility ABI functions for their separate workflows.
+Backtest and evaluation CLI actions use `nikaido_execute` internally; PHP
+communicates only with the native executable through JSON and Symfony Process.
 
 The runtime currently supports the built-in strategy only. It does not accept
 custom strategy decisions or limit-entry intents, or serialize the Laravel
@@ -149,27 +159,10 @@ given seed but uses a native xorshift stream, not PHP's `Randomizer` sequence.
 Schedule times/weekdays use the supplied timestamp's wall-clock fields; the
 timestamp-microsecond field is used for date bounds and cash-flow ordering.
 
-The FFI adapter first tries `FFI::cdef()` and uses the named preloaded scope if
-the active PHP SAPI restricts dynamic FFI declarations. `native/platform/ffi/preload.php`
-registers the generated scope and preloads the adapter class. The
-`php artisan serve` command passes the required preload settings to its PHP
-server process automatically. For PHP-FPM, configure these system-level
-directives and restart FPM:
-
-```ini
-ffi.enable=preload
-opcache.preload=/absolute/path/to/nikaido/native/platform/ffi/preload.php
-```
-
-Use the absolute path printed by `php artisan nikaido:setup`. If PHP-FPM runs
-as root, also set `opcache.preload_user` to the FPM pool user. As a broader
-alternative, trusted development and FPM runtimes may set `ffi.enable=true`;
-do not enable that where untrusted PHP code can execute.
-
 The Monte Carlo native path uses `std::mt19937` with a fixed, explicit
 bounded-integer mapping. Seeded native results are repeatable, but are not
 expected to match PHP's `Randomizer` sequence. C++ code uses free functions,
-explicit data, and C-compatible values at the FFI boundary. `cpp-linq` is
+explicit data, and C-compatible values at the C ABI boundary. `cpp-linq` is
 used for index projection in the native portfolio event ordering kernel; its
 source revision and license are recorded in
 [`third-party/README.md`](./third-party/README.md).

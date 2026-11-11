@@ -13,7 +13,7 @@ For PHP, frontend, database-driver, and environment setup requirements, see
 
 | Command | Arguments and options | Effect |
 |---|---|---|
-| `php artisan nikaido:setup` | None | Creates `.env` and the configured SQLite database file when missing, generates an application key if needed, builds and validates the required C++23 library with Clang 23 or newer, then applies migrations with `--force`. Requires CMake and PHP FFI. The compiler command can be overridden with `NIKAIDO_CXX_COMPILER`. |
+| `php artisan nikaido:setup` | None | Creates `.env` and the configured SQLite database file when missing, generates an application key if needed, builds and validates the required C++23 native engine with Clang 23 or newer, then applies migrations with `--force`. Requires CMake. The compiler command can be overridden with `NIKAIDO_CXX_COMPILER`. |
 | `php artisan nikaido:start` | `--host=127.0.0.1`, `--port=8000` | Starts Laravel's development server and a supervised queue worker. |
 | `php artisan nikaido:stop` | None | Stops this project's queue workers and managed server, then clears pending jobs from the configured queue connection. |
 
@@ -56,15 +56,12 @@ backtests require a queue connection other than `sync`; see
 | Command | Definition and effect |
 |---|---|
 | `composer run setup` | Composer script: installs PHP dependencies, creates the root `.env` if absent, runs `php artisan nikaido:setup`, installs frontend dependencies under `laravel/`, and builds assets. |
-| `composer run dev` | Runs `php artisan serve` (which automatically enables the required FFI preload settings for its local PHP server), `php artisan queue:listen --tries=1 --timeout=0`, `php artisan pail --timeout=0`, and Vite through the frontend package's `dev:all` script. Requires frontend dependencies. |
+| `composer run dev` | Runs `php artisan serve`, `php artisan queue:listen --tries=1 --timeout=0`, `php artisan pail --timeout=0`, and Vite through the frontend package's `dev:all` script. Requires frontend dependencies. |
 | `php artisan key:generate` | Generates the Laravel application key in the environment file. The Composer setup script invokes it. |
 | `php artisan nikaido:start --host=127.0.0.1 --port=8080` | Example of overriding the managed server's default host and port. |
 
-The local `php artisan serve` command automatically starts its PHP server with
-`ffi.enable=preload`, `opcache.enable_cli=1`, and the project's native preload
-file. PHP-FPM and other externally managed web servers still require the
-corresponding system-level preload configuration; the application cannot
-change those settings after the PHP process has started.
+Native work runs in a separate `nikaido-engine` process; PHP-FPM and other
+web SAPIs do not need FFI or preload configuration.
 
 The two development entry points use different queue commands: `composer run
 dev` uses `queue:listen`, while `nikaido:start` uses `queue:work`. Both start a

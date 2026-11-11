@@ -24,12 +24,9 @@ Stop it with:
 php artisan nikaido:stop
 ```
 
-The single-pair backtest runs in the web request without a PHP execution time
-limit; the request may therefore remain open for a long run. Web server,
-reverse-proxy, client, and other infrastructure timeouts may still apply.
-Market-type runs are queued, so the jobs worker started by the engine must
-remain available. Check that the configured database is reachable and
-migrations are complete before opening the Workbench. Database connection
+Single-pair and market-type runs are queued, so the jobs worker started by the
+engine must remain available. Check that the configured database is reachable
+and migrations are complete before opening the Workbench. Database connection
 errors are infrastructure errors, not empty-history results.
 
 ## Prepare data and run a single pair
@@ -49,7 +46,8 @@ errors are infrastructure errors, not empty-history results.
 6. Decide whether to include CFD dividend adjustments, fixed slippage,
    synthetic partial fills, commission, and overnight financing. Adjustments,
    slippage, and partial fills default to off.
-7. Submit the form. The browser displays the results for the run.
+7. Submit the form. The browser opens the persisted run page; when the pair job
+   completes, open its detail or overall evaluation.
 
 The active schedule's time-of-day window can cross midnight. Keep its
 time-zone interpretation aligned with the timezone convention used in the
@@ -125,11 +123,9 @@ missing market data.
 
 ## Find results and diagnose failures
 
-Single-pair results are retained in the browser session for the result
-workflow; they are not a durable saved-run history. Save relevant settings and
-results externally if needed for research reproducibility. Market-type runs
-have persisted run and per-pair records and can be reopened from the run
-history.
+Single-pair runs use the same persisted parent-run and pair-run records as
+market-type runs, with exactly one pair job. Both can be reopened from the run
+history and evaluated from their stored IDs.
 
 If a result shows zero trades, first verify that candles were loaded in the
 requested range, enough warm-up exists, active hours/days include signal

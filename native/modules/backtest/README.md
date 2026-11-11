@@ -8,9 +8,10 @@ It also prepares entry sizing by normalizing the strategy quantity to the
 contract step, calculating requested risk and P/L multiplier, and checking
 initial margin against current capital. It also accounts for each entry fill's
 weighted average price, position size, remaining entry quantity, and risk.
-`BacktestAction` composes these processes into a one-shot built-in-strategy
-runtime. `nikaido_execute` dispatches the versioned `backtest/run` request or
-the database-backed operation to that Action. For the database-backed
+`RunBacktestAction` and `RunDatabaseBacktestAction` each own one versioned
+request use case and compose these processes into the one-shot built-in-strategy
+runtime. `nikaido_execute` dispatches `backtest/run` or the database-backed
+operation to its corresponding Action. For the database-backed
 operation, Laravel sends the resolved MySQL connection, pair/timeframe IDs,
 date range, and execution configuration once; Native loads the required
 snapshot and owns intrabar iteration, entry/exit order state, position
@@ -39,11 +40,14 @@ up to 200 warm-up candles, in-range candles, and eligible cash flows. It does
 not perform queries from the execution loop. The database-backed C ABI request
 uses this repository before invoking the runtime.
 
-The current output is a typed C ABI payload containing candle rows, one
+Single-pair requests return a typed C ABI payload containing candle rows, one
 decision row per intrabar event, order rows, entry/exit fill rows, cash-flow
-rows, contract metadata, and aggregate capital and P&L totals. Laravel still
-maps those rows into application contracts. Native result persistence and the
-final-results-only boundary are not implemented yet.
+rows, contract metadata, and aggregate capital and P&L totals; Laravel maps
+those rows into the API result contracts. Queued market-type pair runs also
+send a pair-run ID and normalized execution configuration. Native builds the
+existing persisted result shape, writes it to `market_type_backtest_pair_run`,
+and updates the parent run status in the same transaction. That path returns
+only summary and contract metadata across the FFI boundary.
 
 Native tests cover the module at four levels: `nikaido_backtest_tests`
 exercises individual process calculations; `nikaido_native_runtime_tests`
@@ -52,7 +56,8 @@ slippage, and cash flows; `nikaido_backtest_api_integration_tests` sends a
 multi-candle snapshot through the versioned dispatcher and verifies full
 results, deterministic reruns, optional execution features, and invalid input
 handling; and `nikaido_backtest_repository_tests` checks ORM query behavior
-against an in-memory SQLite fixture. Run all levels with:
+against an in-memory SQLite fixture. `nikaido_backtest_result_serializer_tests`
+checks the native persisted-result JSON shape. Run all levels with:
 
 ```sh
 ctest --test-dir native/build-clang23 --output-on-failure

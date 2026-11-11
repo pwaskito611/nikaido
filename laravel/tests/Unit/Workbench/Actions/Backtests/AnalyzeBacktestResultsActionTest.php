@@ -13,6 +13,7 @@ use App\Feature\Evaluation\Process\BacktestClusterAnalysisProcess;
 use App\Feature\Evaluation\Process\FluctuationStressTestProcess;
 use App\Feature\Evaluation\Process\MonteCarloSimulationProcess;
 use App\Feature\Evaluation\Process\SpreadStressTestProcess;
+use App\Platform\Native\NativeEngine;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -65,6 +66,148 @@ class AnalyzeBacktestResultsActionTest extends TestCase
                 'risk_model' => MonteCarloSimulationConfig::RISK_MODEL_FIXED_MONETARY_PL,
                 'drawdown_threshold' => 20,
             ], null, 1),
+        );
+    }
+
+    public function test_persisted_pair_monte_carlo_passes_only_persisted_identifiers_to_native_process(): void
+    {
+        $process = $this->createMock(MonteCarloSimulationProcess::class);
+        $process->expects($this->once())
+            ->method('executePersistedPair')
+            ->with(
+                27,
+                39,
+                $this->callback(
+                    static fn (MonteCarloSimulationConfig $config): bool => $config->method === MonteCarloSimulationConfig::METHOD_BOOTSTRAP,
+                ),
+            )
+            ->willThrowException(new \LogicException('Persisted native route reached.'));
+        $action = new AnalyzeBacktestResultsAction(
+            new FluctuationStressTestProcess,
+            $process,
+            new BacktestClusterAnalysisProcess,
+            new SpreadStressTestProcess,
+        );
+
+        $this->expectExceptionMessage('Persisted native route reached.');
+        $action->execute(
+            BacktestAnalysisInput::fromPersistedResult($this->backtest()),
+            BacktestAnalysisOptions::fromValidatedQuery([
+                'monte_carlo' => '1',
+                'simulation_count' => 10,
+                'method' => MonteCarloSimulationConfig::METHOD_BOOTSTRAP,
+                'mc_initial_capital' => 10000,
+                'risk_model' => MonteCarloSimulationConfig::RISK_MODEL_FIXED_MONETARY_PL,
+                'drawdown_threshold' => 20,
+            ], null, 1),
+            [
+                'profitFactor' => null,
+                'closedTradeCount' => 0,
+                'averageDrawdownPercent' => 0.0,
+                'maximumDrawdownPercent' => 0.0,
+                'medianDrawdownPercent' => 0.0,
+            ],
+            persistedSource: ['runId' => 27, 'pairRunId' => 39],
+        );
+    }
+
+    public function test_persisted_overall_monte_carlo_passes_run_metadata_to_native_process(): void
+    {
+        $process = $this->createMock(MonteCarloSimulationProcess::class);
+        $process->expects($this->once())
+            ->method('executePersistedOverall')
+            ->with(
+                27,
+                ['capital_mode' => 'shared'],
+                'Forex',
+                $this->callback(
+                    static fn (MonteCarloSimulationConfig $config): bool => $config->method === MonteCarloSimulationConfig::METHOD_BOOTSTRAP,
+                ),
+            )
+            ->willThrowException(new \LogicException('Persisted overall native route reached.'));
+        $action = new AnalyzeBacktestResultsAction(
+            new FluctuationStressTestProcess,
+            $process,
+            new BacktestClusterAnalysisProcess,
+            new SpreadStressTestProcess,
+        );
+
+        $this->expectExceptionMessage('Persisted overall native route reached.');
+        $action->executePersistedOptionalAnalyses(
+            BacktestAnalysisOptions::fromValidatedQuery([
+                'monte_carlo' => '1',
+                'simulation_count' => 10,
+                'method' => MonteCarloSimulationConfig::METHOD_BOOTSTRAP,
+                'mc_initial_capital' => 10000,
+                'risk_model' => MonteCarloSimulationConfig::RISK_MODEL_FIXED_MONETARY_PL,
+                'drawdown_threshold' => 20,
+            ], null, 1),
+            [
+                'runId' => 27,
+                'pairRunId' => null,
+                'configuration' => ['capital_mode' => 'shared'],
+                'marketTypeName' => 'Forex',
+            ],
+        );
+    }
+
+    public function test_persisted_pair_fluctuation_stress_passes_only_persisted_identifiers_to_native_process(): void
+    {
+        $process = $this->createMock(FluctuationStressTestProcess::class);
+        $process->expects($this->once())
+            ->method('executePersistedPair')
+            ->with(27, 39, 0.5, null, null)
+            ->willThrowException(new \LogicException('Persisted stress route reached.'));
+        $action = new AnalyzeBacktestResultsAction(
+            $process,
+            new MonteCarloSimulationProcess,
+            new BacktestClusterAnalysisProcess,
+            new SpreadStressTestProcess,
+        );
+
+        $this->expectExceptionMessage('Persisted stress route reached.');
+        $action->execute(
+            BacktestAnalysisInput::fromPersistedResult($this->backtest()),
+            BacktestAnalysisOptions::fromValidatedQuery(['stress_x' => 0.5], null, 1),
+            persistedSource: ['runId' => 27, 'pairRunId' => 39],
+        );
+    }
+
+    public function test_persisted_overall_spread_stress_passes_only_source_metadata_to_native_process(): void
+    {
+        $native = $this->createMock(NativeEngine::class);
+        $native->expects($this->once())
+            ->method('evaluate')
+            ->with('persisted_spread_stress', [
+                'run_id' => 27,
+                'pair_run_id' => 0,
+                'addition_pips' => 0.5,
+                'synthetic' => true,
+                'configuration_json' => '{"capital_mode":"shared"}',
+                'market_type_name' => 'Forex',
+                'output_capacity_limit' => 32 * 1024 * 1024,
+            ])
+            ->willThrowException(new \LogicException('Persisted spread route reached.'));
+        $action = new AnalyzeBacktestResultsAction(
+            new FluctuationStressTestProcess,
+            new MonteCarloSimulationProcess,
+            new BacktestClusterAnalysisProcess,
+            new SpreadStressTestProcess($native),
+        );
+
+        $this->expectExceptionMessage('Persisted spread route reached.');
+        $action->execute(
+            BacktestAnalysisInput::fromPersistedResult($this->backtest()),
+            BacktestAnalysisOptions::fromValidatedQuery([
+                'spread_addition_pips' => '0.5',
+                'synthetic_spread' => '1',
+            ], null, 1),
+            persistedSource: [
+                'runId' => 27,
+                'pairRunId' => null,
+                'configuration' => ['capital_mode' => 'shared'],
+                'marketTypeName' => 'Forex',
+            ],
         );
     }
 

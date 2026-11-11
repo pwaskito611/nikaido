@@ -21,6 +21,9 @@ void createFixture(ormpp::dbng<ormpp::sqlite> &database) {
           "id INTEGER PRIMARY KEY, base TEXT, quote TEXT, contract_size REAL, "
           "quantity_unit TEXT, tick_size REAL, tick_value REAL, "
           "minimum_quantity REAL, quantity_step REAL, initial_margin_rate REAL)");
+    execute(database,
+      "CREATE TABLE timeframe_type ("
+      "id INTEGER PRIMARY KEY, name TEXT)");
   execute(database,
           "CREATE TABLE market_price ("
           "id INTEGER PRIMARY KEY, pair_id INTEGER, price_date TEXT, "
@@ -36,6 +39,8 @@ void createFixture(ormpp::dbng<ormpp::sqlite> &database) {
           "INSERT INTO market_pair VALUES (1, 'EUR', 'USD', 100000, 'lot', "
           "0.0001, 10, 0.01, 0.01, 5)");
   execute(database,
+      "INSERT INTO timeframe_type VALUES (2, '1h'), (3, '4h')");
+    execute(database,
           "INSERT INTO market_price VALUES "
           "(1, 1, '2024-01-01 10:00:00', 2, 1.0, 1.1, 1.2, 0.9, "
           "0.99, 1.09, 0.89, 1.09, 1.01, 1.11, 0.91, 1.11, 10, 'traded'),"
@@ -77,6 +82,7 @@ int main() {
   assert(snapshot.market_pair_id == 1);
   assert(snapshot.base == "EUR");
   assert(snapshot.quote == "USD");
+  assert(snapshot.timeframe_name == "1h");
   assert(snapshot.quantity_unit == "lot");
   assert(snapshot.candles.size() == 4);
   assert(snapshot.candles.front().id == 1);

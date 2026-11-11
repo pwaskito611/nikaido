@@ -9,7 +9,6 @@ use App\Feature\Backtest\Config\SlippageDirection;
 use App\Feature\Backtest\Config\SlippageDistribution;
 use App\Feature\Backtest\Config\SlippageMode;
 use App\Feature\MarketPrice\Model\MarketPrice;
-use App\Platform\Native\NativeKernel;
 use Random\Engine\Mt19937;
 use Random\Randomizer;
 use UnexpectedValueException;
@@ -22,7 +21,6 @@ final class SlippageCalculator
 
     public function __construct(
         private readonly FixedSlippageConfig $config,
-        private readonly ?NativeKernel $native = null,
     ) {
         $this->randomizer = new Randomizer(new Mt19937(
             $config->randomSeed ?? random_int(0, mt_getrandmax()),
@@ -51,12 +49,15 @@ final class SlippageCalculator
         $isAdverse = $this->config->direction === SlippageDirection::AdverseOnly
             || $this->randomizer->getInt(0, 1) === 1;
 
-        return ($this->native ?? new NativeKernel)->backtestApplySlippage(
-            $referencePrice,
-            $slippagePips,
-            $pipSize,
-            $isAdverse ? $isBuy : ! $isBuy,
-        );
+        $executionPrice = $referencePrice
+            + ($isAdverse ? ($isBuy ? 1 : -1) : ($isBuy ? -1 : 1))
+            * $slippagePips
+            * $pipSize;
+        if (! is_finite($executionPrice) || $executionPrice <= 0) {
+            throw new UnexpectedValueException('Calculated slippage produced an invalid execution price.');
+        }
+
+        return $executionPrice;
     }
 
     private function dynamicSlippage(
@@ -65,17 +66,48 @@ final class SlippageCalculator
         bool $isEntry,
         MarketPrice $candle,
     ): float {
-        return ($this->native ?? new NativeKernel)->backtestDynamicSlippagePips(
-            $filledQuantity,
-            $pipSize,
-            $this->config->baseSlippage,
-            $this->config->volatilityFactor,
-            $this->config->volumeImpactFactor,
-            $this->config->spreadFactor,
-            $this->config->maximumSlippage,
-            $isEntry,
-            $candle,
-        );
+        $volatilityPips = 0.0;
+        if ($this->config->volatilityFactor > 0) {
+            $high = $this->finiteNumber($candle->source_high ?? $candle->high);
+            $low = $this->finiteNumber($candle->source_low ?? $candle->low);
+            if ($high === null || $low === null || $high < $low) {
+                throw new UnexpectedValueException('Dynamic slippage requires valid candle high and low values when the volatility factor is enabled.');
+            }
+            $volatilityPips = ($high - $low) / $pipSize;
+        }
+
+        $volumeImpactPips = 0.0;
+        if ($this->config->volumeImpactFactor > 0) {
+            if ($candle->volume_type === 'tick') {
+                throw new UnexpectedValueException('Dynamic slippage cannot use tick volume as traded liquidity.');
+            }
+            $volume = $this->finiteNumber($candle->volume);
+            if ($candle->volume_type !== 'traded' || $volume === null || $volume <= 0) {
+                throw new UnexpectedValueException('Dynamic slippage with a volume-impact factor requires positive, explicitly typed traded volume.');
+            }
+            $volumeImpactPips = sqrt($filledQuantity / $volume);
+        }
+
+        $spreadPips = 0.0;
+        if ($this->config->spreadFactor > 0) {
+            $side = $isEntry ? 'open' : 'close';
+            $bid = $this->finiteNumber($candle->{"bid_{$side}"});
+            $ask = $this->finiteNumber($candle->{"ask_{$side}"});
+            if ($bid === null || $ask === null || $ask < $bid) {
+                throw new UnexpectedValueException("Dynamic slippage requires a valid bid/ask {$side} spread when the spread factor is enabled.");
+            }
+            $spreadPips = ($ask - $bid) / $pipSize;
+        }
+
+        $slippage = $this->config->baseSlippage
+            + $this->config->volatilityFactor * $volatilityPips
+            + $this->config->volumeImpactFactor * $volumeImpactPips
+            + $this->config->spreadFactor * $spreadPips;
+        if (! is_finite($slippage)) {
+            throw new UnexpectedValueException('Dynamic slippage calculation overflowed.');
+        }
+
+        return min($slippage, $this->config->maximumSlippage);
     }
 
     private function randomSlippage(): float
@@ -89,19 +121,31 @@ final class SlippageCalculator
             $uniformSecond = $this->uniformUnit();
         }
 
-        return ($this->native ?? new NativeKernel)->backtestSampleRandomSlippagePips(
-            $this->config->minimumSlippage,
-            $this->config->maximumSlippage,
-            $this->config->mean,
-            $this->config->standardDeviation,
-            $this->config->distribution === SlippageDistribution::Uniform ? 0 : 1,
-            $uniformFirst,
-            $uniformSecond,
-        );
+        if ($this->config->distribution === SlippageDistribution::Uniform) {
+            return $this->config->minimumSlippage
+                + $uniformFirst * ($this->config->maximumSlippage - $this->config->minimumSlippage);
+        }
+        if ($this->config->standardDeviation === 0.0) {
+            return $this->config->mean;
+        }
+
+        $first = max($uniformFirst, 1 / self::RANDOM_RESOLUTION);
+        $standardNormal = sqrt(-2 * log($first)) * cos(2 * M_PI * $uniformSecond);
+        $sample = $this->config->mean + $this->config->standardDeviation * $standardNormal;
+        if (! is_finite($sample)) {
+            throw new UnexpectedValueException('Random slippage calculation overflowed.');
+        }
+
+        return min($this->config->maximumSlippage, max($this->config->minimumSlippage, $sample));
     }
 
     private function uniformUnit(): float
     {
         return $this->randomizer->getInt(0, self::RANDOM_RESOLUTION) / self::RANDOM_RESOLUTION;
+    }
+
+    private function finiteNumber(mixed $value): ?float
+    {
+        return is_numeric($value) && is_finite((float) $value) ? (float) $value : null;
     }
 }

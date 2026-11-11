@@ -95,10 +95,37 @@ realized exit P&L. Nor does a zero realized drawdown prove the strategy had no
 adverse intratrade movement. Historical profitability does not establish
 future profitability or robustness.
 
-Metric formulas are implemented in
-[`AnalyzeBacktestResultsAction`](../../laravel/app/Feature/Evaluation/Action/AnalyzeBacktestResultsAction.php),
-[`BacktestClusterAnalysisProcess`](../../laravel/app/Feature/Evaluation/Process/BacktestClusterAnalysisProcess.php),
-and
+For persisted pair-run pages, profit-factor and realized-drawdown aggregation
+run in the native evaluation module. Laravel sends the run and pair-run IDs;
+C++ queries and parses the persisted result JSON. Their implementation is
+[`PerformanceMetrics.cpp`](../../native/modules/evaluation/Process/PerformanceMetrics.cpp),
+called through the standalone native CLI and its internal versioned C API.
+Persisted pair-run Monte Carlo also sends only the IDs and simulation options
+to native code; C++ loads the closed trades, samples them, and computes
+distribution summaries and histograms. PHP only maps those results into its
+existing presentation types. Persisted-pair fluctuation stress metrics use the
+same ID-only path, including baseline/scenario counts, frequencies, profit
+factor, and drawdown. Persisted multi-pair overall evaluation now sends the
+run ID and bounded run configuration to native code. C++ reads successful
+pair-run results, applies shared/separate capital synchronization, and returns
+the combined result with overall performance metrics; Laravel no longer loads
+or combines each pair result. Persisted pair and overall result pages now use
+one key-based native operation for the overview, cluster/capital summaries,
+performance metrics, candle counts, and requested detail page. It returns at
+most 50 order, rejection, and decision rows, and down-samples the capital
+chart to at most 50 points; complete persisted histories are not returned to
+PHP. Each page uses one fixed-capacity 8 MiB response; an oversized response
+returns a workload-limit error instead of retrying the database load. Persisted
+pair and overall fluctuation and spread stress each use one native request with
+the run key, stress options, and bounded overall metadata when applicable. C++
+reads and combines the persisted results, calculates the stress scenario, and
+returns the existing per-trade spread details; PHP only maps those details into
+the presentation DTOs. Spread responses are capped at 32 MiB per call and
+report a workload-limit error instead of truncating or retrying. Session-only
+evaluation and stress calculations remain in PHP.
+Cluster selection and summaries remain in
+[`BacktestClusterAnalysisProcess`](../../laravel/app/Feature/Evaluation/Process/BacktestClusterAnalysisProcess.php);
+session-only fluctuation stress formulas remain in
 [`FluctuationStressTestProcess`](../../laravel/app/Feature/Evaluation/Process/FluctuationStressTestProcess.php).
 Related tests include
 [`AnalyzeBacktestResultsActionTest`](../../laravel/tests/Unit/Workbench/Actions/Backtests/AnalyzeBacktestResultsActionTest.php)

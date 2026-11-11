@@ -1,4 +1,5 @@
 #include "nikaido_native.h"
+#include "platform/strategy/StrategyPlugin.hpp"
 
 #include "modules/backtest/Process/BacktestRuntime.hpp"
 #include "modules/backtest/Process/CandleCapacity.hpp"
@@ -8,8 +9,8 @@
 #include "modules/backtest/Process/DynamicSlippage.hpp"
 #include "modules/backtest/Process/EntryFillAccounting.hpp"
 #include "modules/backtest/Process/EntryNotionalDays.hpp"
-#include "modules/backtest/Process/ExcursionExtremes.hpp"
 #include "modules/backtest/Process/EntryPreparation.hpp"
+#include "modules/backtest/Process/ExcursionExtremes.hpp"
 #include "modules/backtest/Process/ExitFillAccounting.hpp"
 #include "modules/backtest/Process/IntrabarSimulation.hpp"
 #include "modules/backtest/Process/OrderExecution.hpp"
@@ -24,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -31,7 +33,62 @@
 
 extern "C" {
 
-uint32_t nkb_abi_version(void) { return 33; }
+uint32_t nkb_abi_version(void) { return 34; }
+
+void nkb_strategy_state_init(NkbStrategyState *state) {
+  if (state == nullptr) {
+    return;
+  }
+  try {
+    loaded_strategy_plugin().initialize_state(state);
+  } catch (const std::exception &error) {
+    std::fprintf(stderr, "Native strategy initialization failed: %s\n",
+                 error.what());
+    *state = {};
+  }
+}
+
+int32_t
+nkb_strategy_state_load(NkbStrategyState *state, int32_t has_completed_fast,
+                        double completed_fast, int32_t has_completed_slow,
+                        double completed_slow, const double *completed_closes,
+                        uint64_t completed_close_count,
+                        int32_t history_initialized, int32_t pending_signal,
+                        const char *open_candle_timestamp,
+                        const char *last_processed_close_timestamp) {
+  try {
+    return loaded_strategy_plugin().load_state(
+        state, has_completed_fast, completed_fast, has_completed_slow,
+        completed_slow, completed_closes, completed_close_count,
+        history_initialized, pending_signal, open_candle_timestamp,
+        last_processed_close_timestamp);
+  } catch (const std::exception &error) {
+    std::fprintf(stderr, "Native strategy state restoration failed: %s\n",
+                 error.what());
+    return NKB_STATUS_INTERNAL_ERROR;
+  }
+}
+
+int32_t
+nkb_strategy_step(NkbStrategyState *state, int32_t phase, const char *timestamp,
+                  double current_price, double current_bid, double current_ask,
+                  int32_t has_previous_candle, double previous_low,
+                  double previous_high, double previous_bid_low,
+                  double previous_ask_high, const double *previous_closes,
+                  uint64_t previous_close_count, double current_capital,
+                  double pnl_per_price_unit, NkbStrategyDecision *output) {
+  try {
+    return loaded_strategy_plugin().evaluate(
+        state, phase, timestamp, current_price, current_bid, current_ask,
+        has_previous_candle, previous_low, previous_high, previous_bid_low,
+        previous_ask_high, previous_closes, previous_close_count,
+        current_capital, pnl_per_price_unit, output);
+  } catch (const std::exception &error) {
+    std::fprintf(stderr, "Native strategy evaluation failed: %s\n",
+                 error.what());
+    return NKB_STATUS_INTERNAL_ERROR;
+  }
+}
 
 int32_t nkb_backtest_run_v1(
     const NkbBacktestInputCandle *candles, uint64_t candle_count,
@@ -45,8 +102,7 @@ int32_t nkb_backtest_run_v1(
   return nikaido::backtest::run_backtest(
       candles, candle_count, config, cash_flows, cash_flow_count,
       strategy_state, decisions, decision_capacity, orders, order_capacity,
-      fills, fill_capacity, cash_flow_events, cash_flow_event_capacity,
-      output);
+      fills, fill_capacity, cash_flow_events, cash_flow_event_capacity, output);
 }
 
 int32_t nkb_build_intrabar(const NkbCandle *candles, uint64_t candle_count,
@@ -58,9 +114,8 @@ int32_t nkb_build_intrabar(const NkbCandle *candles, uint64_t candle_count,
 int32_t nkb_backtest_prepare_strategy(
     NkbStrategyState *state, int32_t has_previous_candle,
     const NkbCandle *previous_candle, const NkbBacktestInputCandle *input,
-    uint64_t candle_count, double current_capital,
-    double pnl_per_price_unit, NkbStrategyDecision *output,
-    uint64_t output_capacity) {
+    uint64_t candle_count, double current_capital, double pnl_per_price_unit,
+    NkbStrategyDecision *output, uint64_t output_capacity) {
   constexpr std::uint64_t max_candles = 100'000'000;
   if (state == nullptr ||
       (has_previous_candle != 0 && has_previous_candle != 1) ||
@@ -101,9 +156,8 @@ int32_t nkb_backtest_prepare_strategy(
       const auto &current = input[candle_index];
       const auto has_previous =
           candle_index > 0 || has_previous_candle != 0 ? 1 : 0;
-      const NkbCandle *previous = candle_index > 0
-                                      ? &candles[candle_index - 1]
-                                      : previous_candle;
+      const NkbCandle *previous =
+          candle_index > 0 ? &candles[candle_index - 1] : previous_candle;
 
       for (std::uint64_t phase_index = 0; phase_index < 7; ++phase_index) {
         const auto output_index = candle_index * 7 + phase_index;
@@ -199,9 +253,8 @@ int32_t nkb_backtest_transaction_costs(
     const double *rates, const int32_t *methods, const int32_t *enabled,
     const int32_t *applies_to, const int32_t *already_charged,
     uint64_t component_count, int32_t side, double position_quantity,
-    double quantity_multiplier, double execution_price,
-    double *output_costs, int32_t *output_applies,
-    int32_t *output_newly_charged) {
+    double quantity_multiplier, double execution_price, double *output_costs,
+    int32_t *output_applies, int32_t *output_newly_charged) {
   return nikaido::backtest::backtest_transaction_costs(
       rates, methods, enabled, applies_to, already_charged, component_count,
       side, position_quantity, quantity_multiplier, execution_price,
@@ -232,9 +285,10 @@ int32_t nkb_backtest_resolve_exit(const NkbBacktestExitInput *input,
   return NKB_STATUS_OK;
 }
 
-int32_t nkb_backtest_resolve_order_exit(
-    const NkbBacktestExitInput *input, int32_t has_open_position,
-    int32_t strategy_close_requested, NkbBacktestExitResult *output) {
+int32_t nkb_backtest_resolve_order_exit(const NkbBacktestExitInput *input,
+                                        int32_t has_open_position,
+                                        int32_t strategy_close_requested,
+                                        NkbBacktestExitResult *output) {
   if (input == nullptr || output == nullptr) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }
@@ -250,9 +304,9 @@ int32_t nkb_backtest_resolve_order_exit(
   return NKB_STATUS_OK;
 }
 
-int32_t nkb_backtest_resolve_limit_entry(
-    const NkbBacktestLimitEntryInput *input,
-    NkbBacktestLimitEntryResult *output) {
+int32_t
+nkb_backtest_resolve_limit_entry(const NkbBacktestLimitEntryInput *input,
+                                 NkbBacktestLimitEntryResult *output) {
   if (input == nullptr || output == nullptr) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }
@@ -267,9 +321,9 @@ int32_t nkb_backtest_resolve_limit_entry(
   return NKB_STATUS_OK;
 }
 
-int32_t nkb_backtest_limit_execution_price(
-    const NkbBacktestLimitExecutionInput *input,
-    NkbBacktestLimitExecutionResult *output) {
+int32_t
+nkb_backtest_limit_execution_price(const NkbBacktestLimitExecutionInput *input,
+                                   NkbBacktestLimitExecutionResult *output) {
   if (input == nullptr || output == nullptr) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }
@@ -345,9 +399,9 @@ int32_t nkb_backtest_record_entry_fill(const NkbBacktestEntryFillInput *input,
   return NKB_STATUS_OK;
 }
 
-int32_t nkb_backtest_update_excursion_extremes(
-    const NkbBacktestExcursionInput *input,
-    NkbBacktestExcursionResult *output) {
+int32_t
+nkb_backtest_update_excursion_extremes(const NkbBacktestExcursionInput *input,
+                                       NkbBacktestExcursionResult *output) {
   if (input == nullptr || output == nullptr) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }
@@ -436,9 +490,9 @@ int32_t nkb_backtest_apply_slippage(const NkbBacktestSlippageInput *input,
   return NKB_STATUS_OK;
 }
 
-int32_t nkb_backtest_sample_random_slippage(
-    const NkbBacktestRandomSlippageInput *input,
-    double *output_slippage_pips) {
+int32_t
+nkb_backtest_sample_random_slippage(const NkbBacktestRandomSlippageInput *input,
+                                    double *output_slippage_pips) {
   if (input == nullptr || output_slippage_pips == nullptr) {
     return NKB_STATUS_INVALID_ARGUMENT;
   }

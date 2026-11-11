@@ -15,9 +15,9 @@ primary environment files remain at the repository root.
 | [`src/main.cpp`](../../src/main.cpp) | C++23 built-in strategy entry point; it evaluates a single event and explicit prior state. |
 | [`src/Strategy/`](../../src/Strategy/) | C++ strategy enums and data types consumed by the strategy entry point. |
 | [`native/modules/events-runner/`](../../native/modules/events-runner/) | C++ event-sequence orchestration over the single-event strategy; not yet used by the production backtest path. |
-| [`native/modules/backtest/`](../../native/modules/backtest/) | Native entry sizing, initial-margin check, and exit resolution; the remaining order and capital simulation is still in Laravel. |
-| [`native/modules/evaluation/`](../../native/modules/evaluation/) | Native Monte Carlo simulation kernel; broader evaluation workflows remain in Laravel. |
-| [`native/platform/ffi/`](../../native/platform/ffi/) | Versioned C ABI declarations and native FFI integration. |
+| [`native/modules/backtest/`](../../native/modules/backtest/) | Owns database-backed one-shot backtest execution, strategy event iteration, orders, fills, and capital simulation. |
+| [`native/modules/evaluation/`](../../native/modules/evaluation/) | Owns evaluation calculations and persisted evaluation workflows exposed by the native CLI. |
+| [`native/platform/ffi/`](../../native/platform/ffi/) | Versioned C ABI declarations and native ABI tests used internally by the CLI. |
 | [`native/shared/`](../../native/shared/) | Small numerical primitives shared by native modules. |
 | [`native/cmake/`](../../native/cmake/) | Shared native compiler and target build configuration. |
 | [`native/third-party/`](../../native/third-party/) | Vendored native dependencies used by concrete kernels. |

@@ -69,6 +69,17 @@ YLT_REFL(MarketPriceRecord, id, pair_id, price_date, timeframe_type_id, open,
          close, high, low, bid_open, bid_high, bid_low, bid_close, ask_open,
          ask_high, ask_low, ask_close, volume, volume_type);
 
+struct TimeframeRecord {
+  std::uint64_t id{};
+  std::string name;
+
+  static constexpr std::string_view
+  get_alias_struct_name(TimeframeRecord *) {
+    return "timeframe_type";
+  }
+};
+YLT_REFL(TimeframeRecord, id, name);
+
 struct CashFlowRecord {
   std::uint64_t id{};
   std::uint64_t market_pair_id{};
@@ -241,6 +252,18 @@ MarketDataSnapshot BacktestDataRepository<Database>::load(
   snapshot.market_pair_id = market_pair_id;
   snapshot.base = pair.base;
   snapshot.quote = pair.quote;
+  const auto timeframe_rows =
+      database_
+          .select(ormpp::all)
+          .template from<TimeframeRecord>()
+          .where(ormpp::col(&TimeframeRecord::id) == timeframe_type_id)
+          .limit(1)
+          .collect();
+  throwOnQueryError(database_, "loading timeframe name");
+  if (timeframe_rows.empty()) {
+    throw std::runtime_error("The requested timeframe does not exist.");
+  }
+  snapshot.timeframe_name = timeframe_rows.front().name;
   snapshot.quantity_unit = pair.quantity_unit.value_or("units");
   if (snapshot.quantity_unit != "units" &&
       snapshot.quantity_unit != "contract" &&

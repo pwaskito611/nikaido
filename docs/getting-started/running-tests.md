@@ -50,19 +50,31 @@ php artisan test --compact --testsuite=Unit
 php artisan test --compact --testsuite=Feature
 ```
 
+Native strategy, backtest, and evaluation tests use CTest rather than PHPUnit.
+Build and run them from the repository root:
+
+```sh
+cmake --build native/build-clang23 --parallel 2
+ctest --test-dir native/build-clang23 --output-on-failure
+```
+
 Pass a test file to limit the run, or use PHPUnit's test-name filter:
 
 ```sh
-php artisan test --compact laravel/tests/Unit/Engine/Domain/SpecificPairBacktestDomainTest.php
+php artisan test --compact laravel/tests/Unit/Platform/Native/NativeEngineTest.php
 php artisan test --compact --filter=SpecificPairBacktest
 ```
 
 Useful focused tests include:
 
-- `laravel/tests/Unit/Engine/Domain/SpecificPairBacktestDomainTest.php` for simulation
-  and order behavior.
-- `laravel/tests/Unit/Strategy/MainStrategyTest.php`
-  for the included strategy.
+- `native/modules/backtest/tests/backtest_execution_tests.cpp` for native
+  execution mechanics.
+- `native/modules/backtest/tests/backtest_api_integration_tests.cpp` for
+  event-to-result runtime behavior.
+- `native/modules/evaluation/tests/monte_carlo_tests.cpp` for native Monte
+  Carlo behavior.
+- `laravel/tests/Unit/Platform/Native/NativeEngineTest.php` for Laravel's
+  native CLI contract.
 - `laravel/tests/Unit/Workbench/Domain/MarketTypeBacktests/PortfolioCapitalSynchronizationDomainTest.php`
   for chronological shared-capital allocation.
 - `laravel/tests/Feature/RunSpecificPairBacktestActionFeatureTest.php` for the specific
@@ -70,9 +82,10 @@ Useful focused tests include:
 - `laravel/tests/Feature/DataImportFeatureTest.php` for incoming and external data
   import behavior.
 
-The paths above are examples from the current test tree; use a focused test
-when changing one behavior, then run the full suite for changes spanning
-features or shared execution paths.
+Use a focused test when changing one behavior, then run the relevant PHPUnit
+test and native CTest target for changes spanning the application/native
+boundary. Run both complete suites for changes affecting shared execution
+paths.
 
 ## Interpret failures
 

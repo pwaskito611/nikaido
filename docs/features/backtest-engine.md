@@ -153,16 +153,21 @@ are not interpolated. OHLC data cannot establish
 actual tick order; the selected path is an explicit reproducible assumption,
 and gap-through execution remains approximate.
 
-The native one-shot runtime currently accepts the built-in strategy only; it
-does not accept custom strategy decisions or limit-entry intents. Some
-analyses use only closed trades or recorded exit events; they do not add
-unrealized P&L or recreate a complete intrabar equity curve.
+The native engine loads the built-in C++ strategy plugin by default and can
+load another ABI-compatible plugin through `NIKAIDO_STRATEGY_LIBRARY`. The
+Workbench does not provide a per-run strategy selector. The current strategy
+plugin ABI returns signal, stop, target, and quantity decisions; it does not
+include limit-entry intents. Some analyses use only closed trades or recorded
+exit events; they do not add unrealized P&L or recreate a complete intrabar
+equity curve.
 
 ## Verification and related documentation
 
-Focused coverage is in
-[`SpecificPairBacktestDomainTest`](../../laravel/tests/Unit/Engine/Domain/SpecificPairBacktestDomainTest.php)
+Focused native coverage is in
+[`backtest_execution_tests.cpp`](../../native/modules/backtest/tests/backtest_execution_tests.cpp)
 and
+[`backtest_api_integration_tests.cpp`](../../native/modules/backtest/tests/backtest_api_integration_tests.cpp).
+Laravel boundary coverage is in
 [`RunSpecificPairBacktestActionFeatureTest`](../../laravel/tests/Feature/RunSpecificPairBacktestActionFeatureTest.php).
 Run the relevant tests with the commands in
 [Running tests](../getting-started/running-tests.md).

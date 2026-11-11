@@ -3,27 +3,27 @@
 > **AI assistants:** Read [AGENTS.md](AGENTS.md) for repository-specific
 > guidance before making changes.
 
-Nikaido is a research workbench for developing and evaluating intraday and
-swing trading ideas on CFD and spot market data. Use its web application to
-organize and explore historical price and context data, run backtests, and
-inspect results alongside execution, cost, and robustness assumptions. It is
-a research tool, not a live-trading platform, broker connection, or signal
+Nikaido is a strategy research workbench for intraday and swing ideas on CFD
+and spot market data. It is designed to keep users focused on strategy
+development: configure runs in the UI and review backtest and evaluation
+results in one place, reducing cognitive load from switching between research
+tools. Nikaido is not a live-trading platform, broker connection, or signal
 service. Bring your own historical data and instrument assumptions; see
 [market support](docs/features/market-support.md) for current modeling limits.
 
 ## What it offers
 
-- **Native one-shot backtests:** Laravel loads and validates the input snapshot,
-  invokes the C++ runtime once, then persists and presents its completed
-  results. C++ owns strategy evaluation, intrabar simulation, orders, fills,
-  costs, capital, and result aggregation.
-- **Native evaluation:** Monte Carlo simulation and other computationally
-  intensive evaluation run in the C++ library through the versioned API.
-- **Realistic execution assumptions:** Configure transaction fees and holding
+- **C++23 strategy and backtest engine:** The native runtime executes a C++
+  strategy plugin, simulates intrabar events, orders, fills, costs, and
+  capital, then persists completed results. The built-in strategy is an
+  illustrative code example.
+- **Configurable execution assumptions:** Set transaction fees and holding
   costs, slippage, limit orders, and partial fills for backtest simulations.
-- **Research and evaluation:** Run single-pair or market-type backtests, then
-  inspect results with performance metrics, chronological clusters, stress
-  analysis, and Monte Carlo trade-sequence analysis.
+- **Native evaluation:** Review performance metrics, chronological clusters,
+  stress analysis, and Monte Carlo trade-sequence analysis calculated by the
+  C++ evaluation module.
+- **Single and multi-pair runs:** Configure one pair or eligible pairs in the
+  Workbench, then track queued runs and inspect persisted results.
 
 The primary pair and timeframe drive the built-in strategy. The current
 single-pair runtime receives primary candles, contract and execution
@@ -33,9 +33,16 @@ pair separately rather than generating synchronized multi-asset decisions.
 Robustness analyses explore assumptions and historical outcomes; they do not
 prove future profitability.
 
-Strategies are executed through the existing web backtest workflow; this
-project does not provide a strategy-execution CLI. Laravel features and
-adapters live in `laravel/app/`; strategy code and types live in `src/`.
+The Workbench configures backtest assumptions but does not select a strategy
+or edit its rules. The built-in C++ plugin runs by default; an ABI-compatible
+plugin can be selected for the native engine through
+`NIKAIDO_STRATEGY_LIBRARY`. Runs are initiated through the Workbench/API;
+`nikaido-engine` is the native backend process, not a separate user-facing
+research interface. The current strategy input does not include related-pair,
+News, or Fundamental datasets. Laravel features and adapters live in
+`laravel/app/`; strategy code and types live in `src/`. See the
+[strategy guide](docs/user-guide/strategies.md) and [C++ engine reference](docs/reference/cpp-strategy-and-research-engine.md).
+
 Laravel infrastructure, web resources, tests, and framework storage live in
 `laravel/`. Composer dependencies and the primary `.env` file remain at the
 repository root.

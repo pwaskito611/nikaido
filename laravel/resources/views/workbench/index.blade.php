@@ -7,7 +7,7 @@
         <div>
             <span class="eyebrow">INTRADAY & SWING · CFD & SPOT RESEARCH</span>
             <h1>Research workspace</h1>
-            <p>Research intraday and swing ideas on your historical CFD or spot price data. Configure backtests and review results alongside their assumptions; this is a research tool, not live execution.</p>
+            <p>Focus on strategy design. Configure backtests in the UI and review results in one workbench, reducing the cognitive load of switching between research tools. Nikaido does not execute live trades.</p>
         </div>
         <a class="button button-primary" href="{{ route('workbench.tests.create') }}">Configure backtest <span>→</span></a>
     </div>
@@ -30,7 +30,7 @@
             </div>
             <div class="overview-cycle-step">
                 <span class="overview-step-index">03</span>
-                <div><strong>Configure and evaluate a backtest</strong><p>Run a pair or one or all categories, choose portfolio-target leverage controls, and review performance and robustness outputs.</p></div>
+                <div><strong>Configure and evaluate a backtest</strong><p>Set the market, dates, risk, and execution assumptions in the UI, then review performance and robustness results alongside the run.</p></div>
                 <a href="{{ route('workbench.tests.create') }}">Backtest setup <span>↗</span></a>
             </div>
         </div>

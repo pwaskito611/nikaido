@@ -17,6 +17,11 @@ parameter sweep, alternate-data generation, or statistical significance
 test. The application calculates result summaries; it does not declare a
 strategy robust.
 
+Fluctuation stress, spread stress, cluster summaries, and Monte Carlo
+calculations run in the native C++ evaluation module. Laravel validates
+requests and adapts native results for the Workbench; it does not contain a
+parallel PHP calculation implementation.
+
 ## Baseline and comparison semantics
 
 The baseline is the result of the already-completed backtest. Stress scenarios
@@ -80,9 +85,11 @@ trades per simulation (1–10,000), positive initial capital, optional seed
 Exact Monte Carlo sampling behavior is documented in
 [Monte Carlo](monte-carlo.md).
 
-Relevant verification: [stress tests](../../laravel/tests/Unit/Engine/Domain/FluctuationStressTestDomainTest.php),
-[Monte Carlo tests](../../laravel/tests/Unit/Engine/Domain/MonteCarloSimulationDomainTest.php),
+Relevant verification includes the native
+[`overall_evaluation_tests.cpp`](../../native/modules/evaluation/tests/overall_evaluation_tests.cpp)
 and
+[`monte_carlo_tests.cpp`](../../native/modules/evaluation/tests/monte_carlo_tests.cpp),
+along with Laravel request/mapping tests such as
 [`AnalyzeBacktestResultsActionTest`](../../laravel/tests/Unit/Workbench/Actions/Backtests/AnalyzeBacktestResultsActionTest.php).
 Related: [Interpreting results](../user-guide/interpreting-results.md),
 [performance metrics](performance-metrics.md), and

@@ -54,9 +54,9 @@ positive finite `capital_at_open` for every sampled trade. At the request
 boundary, the simulation fields are required when the Monte Carlo checkbox is
 enabled.
 
-With a seed, the process uses PHP's `Mt19937` through `Randomizer` and produces
-repeatable samples for the same ordered input and runtime implementation.
-Without a seed, it draws a random seed. Seeded results are reproducible
+The native C++ evaluation process uses `std::mt19937` initialized with the
+configured seed. The same ordered input, seed, and standard-library
+implementation produce repeatable samples. Seeded results are reproducible
 simulation outcomes, not evidence that the model's assumptions are valid.
 
 For persisted evaluations, Laravel sends the run key and simulation settings
@@ -104,8 +104,10 @@ intervals for future market returns.
 
 ## Verification and related documentation
 
-Tests cover shuffle, bootstrap, reproducibility, compounded returns,
+Native tests cover shuffle, bootstrap, reproducibility, compounded returns,
 drawdown summaries, and invalid samples in
+[`monte_carlo_tests.cpp`](../../native/modules/evaluation/tests/monte_carlo_tests.cpp).
+Laravel tests cover request/configuration behavior and result mapping in
 [`MonteCarloSimulationDomainTest`](../../laravel/tests/Unit/Engine/Domain/MonteCarloSimulationDomainTest.php)
 and
 [`MonteCarloResultTypesTest`](../../laravel/tests/Unit/Engine/Domain/MonteCarloResultTypesTest.php).

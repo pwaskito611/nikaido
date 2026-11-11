@@ -17,6 +17,7 @@ bool valid_state(const StrategyState &state) noexcept {
 
 } // namespace
 
+// This is an illustrative strategy example. Implement your own strategy here.
 std::expected<StrategyExecutionResult, StrategyError>
 main(const StrategyMarketEvent &event, const StrategyExecutionContext &context,
      std::optional<StrategyState> previous_state) {

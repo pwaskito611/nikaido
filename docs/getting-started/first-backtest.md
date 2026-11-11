@@ -8,8 +8,9 @@ inventing a performance claim. Do not treat synthetic data as strategy
 research.
 
 For a meaningful historical evaluation, replace the generated data with a
-quality-checked dataset imported from your chosen source; no sample market data
-or default strategy result is shipped with Nikaido.
+quality-checked dataset imported from your chosen source. Nikaido includes an
+illustrative built-in strategy, not a vetted strategy recommendation or sample
+market dataset.
 
 ## Prerequisites
 
@@ -17,23 +18,22 @@ or default strategy result is shipped with Nikaido.
 - Use an empty local SQLite database, or back up and switch to a separate
   disposable development database first. Do not run the sample-data insertion
   in a database containing research records.
-- Keep the web server available. The single-pair workflow runs in the request;
-  a background worker is only needed for queued market-type runs.
+- Keep the web server and background queue worker available. Both Single pair
+  and Multi pair Workbench runs are queued.
 
 ## How the workflow works
 
-The Workbench submits a specific pair, timeframe, date range, capital, and
-execution settings to the backtest action. The action loads ordered market
-candles and up to 200 earlier candles for strategy warm-up. The injected
-`Strategy` currently wraps the example 20/50 EMA crossover with a 200-period
-trend filter. The engine expands every candle to seven ordered intrabar points;
-the strategy returns one decision for each point using completed candle
-history and the current point. The process evaluates orders at those points,
-manages positions, and returns trade and capital history for the result page.
+The Workbench submits a pair, timeframe, date range, capital, and execution
+settings. Its queued job starts the native C++ engine, which loads ordered
+market candles and up to 200 earlier candles for strategy warm-up. The
+illustrative C++ strategy uses a 20/50 EMA crossover with a 200-period trend
+filter. The engine expands every candle to seven ordered intrabar points,
+calls the strategy plugin with each event and its state, simulates orders, and
+stores the completed result for the run page.
 
-There is no strategy selector in the current UI. The moving-average strategy is
-the strategy currently wired into the engine. A single-pair result is kept in
-the browser session; market-type runs use a queue and persist run records.
+There is no strategy selector in the current UI. Strategy rules are C++ code;
+the UI configures backtest assumptions. A compatible plugin can be selected
+for the native engine through `NIKAIDO_STRATEGY_LIBRARY`.
 
 ## Create deterministic smoke-test data
 
@@ -61,6 +61,11 @@ $pair = \App\Feature\MarketPairs\Model\MarketPair::create([
     'quote' => 'USD',
     'quantity_unit' => 'units',
     'contract_size' => '1',
+    'tick_size' => '0.0001',
+    'tick_value' => '0.0001',
+    'minimum_quantity' => '0.01',
+    'quantity_step' => '0.01',
+    'initial_margin_rate' => '1.0000',
 ]);
 
 $timeframe = \App\Feature\Timeframes\Model\TimeframeType::create([
@@ -92,15 +97,15 @@ fallback.
 ## Run the backtest
 
 1. Open `http://127.0.0.1:8000/workbench/tests/create`.
-2. Select **Specific pair test**, then choose `DEMO/USD` and `Daily`.
+2. Select **Single pair**, then choose `DEMO/USD` and `Daily`.
 3. Set initial capital to `10000.00`.
 4. Set the start to `2020-07-19 00:00:00` and the end to
    `2020-07-29 23:59:59`. These dates fall within the generated records and
    follow 200 earlier daily candles.
 5. Select **Run all day**. Leave slippage, partial fills, and additional trade
    costs disabled for this baseline.
-6. Submit **Run backtest**. The browser should redirect to the backtest results
-   page.
+6. Submit **Run backtest**. The browser should redirect to the persisted run
+  page; the background worker runs the native backtest.
 
 The selected range contains 11 daily candles. With flat prices, the moving
 averages do not cross and the trend filter does not generate an entry. Expect
@@ -162,8 +167,8 @@ token can no longer be used. Do not paste credentials or bearer tokens into
 source control or shared logs.
 
 Before running a research test, filter the Market Prices page by the exact pair
-and timeframe and review the date coverage. The included strategy has fixed
-periods and does not expose a strategy selector or parameter form; those
-settings are code-level. Execution costs and slippage are user-configured per
+and timeframe and review the date coverage. The illustrative strategy has
+fixed periods and does not expose a strategy selector or parameter form; those
+rules are code-level. Execution costs and slippage are user-configured per
 backtest, and no instrument-specific fees are inferred. See
 [Configuration](configuration.md) for these assumptions and limitations.

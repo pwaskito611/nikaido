@@ -32,11 +32,13 @@ Core principles:
 ## 2. Feature-Based Architecture
 
 Laravel-facing feature code belongs under `laravel/app/Feature/`; Laravel
-adapters belong under `laravel/app/Platform/`. C++ strategy algorithms and
-domain types belong under `src/`; PHP transport DTOs belong under
-`laravel/app/Platform/Strategy/Contracts/`. Keep Laravel
-configuration, routes, migrations, public assets, and framework runtime under
-`laravel/`. The root Composer project and environment files are shared.
+platform adapters belong under `laravel/app/Platform/`. C++ strategy
+algorithms and domain types belong under `src/`; native backtest and evaluation
+modules belong under `native/`. Laravel starts the native CLI through its
+platform adapter and does not marshal a PHP callback for each strategy event.
+Keep Laravel configuration, routes, migrations, public assets, and framework
+runtime under `laravel/`. The root Composer project and environment files are
+shared.
 
 Features are organized by application capability, not by file type globally.
 
@@ -70,8 +72,7 @@ nikaido/
     │   │   ├── Evaluation/
     │   │   └── ...
     │   └── Platform/
-    │       └── Strategy/
-    │           └── Strategy.php
+    │       └── Native/
     ├── bootstrap/
     ├── config/
     ├── database/
@@ -548,21 +549,28 @@ When working with Gauss:
 
 If the documentation is unavailable, use inspectable sources. Do not assume unverified APIs or capabilities exist.
 
-## 9. Strategy Module
+## 9. Native Strategy Boundary
 
-The Strategy module is where users define trading strategy behavior.
+PHP standards apply to Laravel application code; strategy implementation and
+backtest/evaluation calculations are native C++23 code. The Workbench
+configures a run and starts the standalone native CLI. It does not execute
+strategy callbacks in PHP or provide a strategy selector.
 
 Rules:
 
-- The standalone native engine loads the selected strategy plugin and calls `nikaido::strategy::main()` in `src/main.cpp`.
-- The built-in strategy belongs in `src/main.cpp` with its C++ types in `src/Strategy/`; do not add a PHP implementation or fallback. Laravel communicates with native operations through the JSON CLI contract and must not implement strategy decisions. Follow [`coding-standard-cpp.md`](coding-standard-cpp.md) for C++ changes.
-- A Strategy receives an ordered sequence of candles, including warm-up data when required by the Engine contract.
-- A Strategy returns decisions according to the established contract.
-- The Engine is responsible for data retrieval, order simulation, stop-loss/take-profit handling, and backtest results.
-- Strategies are selected and executed through the existing UI workflow and
-  run in-process through the Backtest application flow, not through a CLI
-  strategy runner or an internal HTTP/API layer.
-- Pair, timeframe, schedule, and date configuration belong to the Engine or appropriate configuration components.
+- Strategy implementation and C++ domain types belong under `src/` and
+    `src/Strategy/`. `src/main.cpp` is the illustrative built-in strategy.
+- The standalone engine loads the default or configured compatible plugin
+    through the versioned ABI in `native/platform/strategy/`. The
+    `NIKAIDO_STRATEGY_LIBRARY` environment variable selects a plugin for the
+    engine process; it is not a per-run Workbench setting.
+- Native backtest code supplies ordered intrabar events and context, calls the
+    strategy plugin, and owns order simulation, fills, costs, and capital.
+- Laravel owns HTTP validation, run configuration, persistence, queue
+    orchestration, and result presentation. Do not add a parallel PHP strategy
+    implementation or simulation fallback.
+- Follow [`coding-standard-cpp.md`](coding-standard-cpp.md) for C++ strategy,
+    ABI, numerical, and native test changes.
 - Actions orchestrate backtest operations; Process executes the specific tasks they require.
 - Use Exact for internal data when appropriate for the Engine contract and available API.
 - Do not unilaterally change the public Strategy contract merely to use Exact.

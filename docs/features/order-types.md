@@ -83,8 +83,10 @@ results. Exact entry limit behavior is covered in
 
 ## Verification and related documentation
 
-Order lifecycle and edge cases are covered in
-[`SpecificPairBacktestDomainTest`](../../laravel/tests/Unit/Engine/Domain/SpecificPairBacktestDomainTest.php).
+Native order lifecycle and edge cases are covered in
+[`backtest_execution_tests.cpp`](../../native/modules/backtest/tests/backtest_execution_tests.cpp)
+and
+[`backtest_api_integration_tests.cpp`](../../native/modules/backtest/tests/backtest_api_integration_tests.cpp).
 See also [orders and positions](../user-guide/orders-and-positions.md),
 [fees and execution](../user-guide/fees-and-execution.md), and
 [backtest engine](backtest-engine.md).

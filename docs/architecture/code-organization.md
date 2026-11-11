@@ -2,20 +2,19 @@
 
 Laravel-facing application code is organized by capability under
 [`laravel/app/Feature/`](../../laravel/app/Feature/). Its Laravel-specific
-platform adapters live in `laravel/app/Platform/`. The strategy entry point and
-C++ strategy types live under [`src/`](../../src/); native feature modules,
-shared primitives, and the C ABI are organized under
-[`native/`](../../native/). PHP boundary DTOs
-live under [`laravel/app/Platform/Strategy/Contracts/`](../../laravel/app/Platform/Strategy/Contracts/). This is the
-structure present in the autoloaded PHP namespaces and routes; older examples
-using `app/feature/` or `Engine`/`Workbench` namespaces are not the current
-source layout.
+platform adapters live in `laravel/app/Platform/`. Strategy implementation and
+C++ types live under [`src/`](../../src/); native backtest/evaluation modules,
+plugin loading, shared primitives, and the internal C ABI are organized under
+[`native/`](../../native/). This is the current PHP namespace and route
+layout; older examples using `app/feature/` or `Engine`/`Workbench`
+namespaces are not current source paths.
 
 The native C++ modules follow feature-first slicing with layers inside each
 feature. [`native/modules/backtest/`](../../native/modules/backtest/) owns
 backtest computations and strategy-event iteration, while
-[`native/modules/evaluation/`](../../native/modules/evaluation/) owns the
-Monte Carlo kernel; broader evaluation workflows remain in Laravel. Shared primitives live under
+[`native/modules/evaluation/`](../../native/modules/evaluation/) owns
+evaluation pages, performance metrics, Monte Carlo, and stress calculations.
+Shared primitives live under
 [`native/shared/`](../../native/shared/) and the versioned C ABI integration
 lives under [`native/platform/ffi/`](../../native/platform/ffi/).
 Shared CMake settings live under [`native/cmake/`](../../native/cmake/), and
@@ -43,8 +42,8 @@ of working directory.
 | [`MarketPrice`](../../laravel/app/Feature/MarketPrice/) | Candle CRUD, listing/filtering, model relations, and candle queries/import persistence. |
 | [`DataImport`](../../laravel/app/Feature/DataImport/) | Incoming-session lifecycle, authenticated push API, and request validation. |
 | [`MarketExploration`](../../laravel/app/Feature/MarketExploration/) | Selection and presentation-data preparation for market candles. |
-| [`Backtest`](../../laravel/app/Feature/Backtest/) | Workbench/API backtest entry points, input/configuration, simulation and execution, multi-pair jobs, and saved market-type run records. |
-| [`Evaluation`](../../laravel/app/Feature/Evaluation/) | Workbench backtest-result pages, performance metrics, clustering, Monte Carlo simulation, fluctuation stress, and spread sensitivity. |
+| [`Backtest`](../../laravel/app/Feature/Backtest/) | Workbench/API backtest entry points, input/configuration, native CLI orchestration, multi-pair jobs, and saved run records. |
+| [`Evaluation`](../../laravel/app/Feature/Evaluation/) | Workbench result-page requests, native evaluation orchestration, and presentation mapping. |
 
 ## Component roles as implemented
 
@@ -58,9 +57,9 @@ that every operation must pass through every type of component.
 - **Controllers** are HTTP boundary classes. They resolve validated input,
   call Actions, and return Blade views, redirects, or JSON resources. For
   example, MarketPriceController delegates CRUD operations, while
-  BacktestController runs tests and saves single-pair results in the session.
-  EvaluationController handles result pages and delegates analysis to
-  Evaluation Actions. DashboardController directly renders its landing page.
+  BacktestController starts queued persisted runs or the specific-pair API
+  operation. EvaluationController prepares result pages through Evaluation
+  Actions. DashboardController directly renders its landing page.
 - **FormRequests** define request authorization and input rules. Some also
   normalize HTTP values or create typed Backtest configuration objects, as in
   [`RunWorkbenchBacktestRequest`](../../laravel/app/Feature/Backtest/Request/RunWorkbenchBacktestRequest.php).
@@ -72,8 +71,8 @@ that every operation must pass through every type of component.
   entry points. For example,
   [`LoadBacktestSetupPageAction`](../../laravel/app/Feature/Backtest/Action/LoadBacktestSetupPageAction.php)
   assembles lists through MarketPairs, MarketTypes, and Timeframes Actions;
-  [`RunSpecificPairBacktestAction`](../../laravel/app/Feature/Backtest/Action/RunSpecificPairBacktestAction.php)
-  selects data and calls the computation Process.
+  `RunConfiguredPairBacktestAction` prepares a native CLI request, and the
+  C++ backtest module owns market-data loading and simulation.
 - **Repositories** contain Eloquent reads and persistence operations. They
   load relationships, filter/order records, map storage results, and expose
   operations such as pair candle selection or batched candle import. For
@@ -88,20 +87,21 @@ that every operation must pass through every type of component.
   extensively in Backtest and Evaluation and in pair definition/market-data
   code; they are not universal wrappers around every input.
 - **Processes and Rules** occur primarily in Backtest and Evaluation.
-  Laravel Backtest Processes handle portfolio capital synchronization;
-  Evaluation Actions and Processes validate inputs and adapt native results
-  into presentation DTOs. Native modules own pair simulation, session and
-  persisted evaluation pages, cluster analysis, Monte Carlo, and stress
-  calculations. The Backtest Rules area includes trading-schedule policy.
+  Laravel Processes adapt persisted inputs and native outputs for application
+  use. Native modules own pair simulation, portfolio capital synchronization,
+  session and persisted evaluation pages, cluster analysis, Monte Carlo, and
+  stress calculations. The Backtest Rules area includes trading-schedule
+  policy.
 - **Jobs** are Laravel queue jobs. The implemented market-type pair job
   calls an Action and records success/failure for one persisted pair run.
 - **Execution helpers** under `Backtest/Execution/` implement execution
   mechanics such as fixed slippage and partial fills, called by the
   simulation process.
-- **Strategy plugin**: the standalone native engine loads the selected plugin
-  and calls the strategy entry point in `src/main.cpp`. Strategy decisions and
-  C++ domain state remain in `src/Strategy/`; Laravel invokes the engine
-  through the versioned JSON CLI contract.
+- **Strategy plugin**: the standalone native engine loads the configured
+  strategy library through the versioned plugin ABI and calls the C++ strategy
+  entry point in `src/main.cpp`. Strategy decisions and state remain in
+  `src/Strategy/`; Laravel starts the engine through the versioned JSON CLI
+  contract. The Workbench currently has no strategy selector.
 - **External market-data feed** enters through the authenticated push API in
   the DataImport feature. The Workbench issues a temporary bearer token for a
   selected pair and timeframe; a client is responsible for retrieving and

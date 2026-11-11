@@ -102,11 +102,9 @@ The Workbench includes a Fundamental feature for manually managing economic
 or company entities and their historical indicator observations. A
 fundamental entity (for example, a national economy or a company) can be
 linked to one or more market pairs. This is a separate relationship from the
-Market Pair feature's related-pair dependencies: it links an entity to the
-pair whose strategy should be able to read its observations. Only entities
-linked directly to the primary pair being backtested are added to that run's
-strategy context. Linking an entity only to a related pair does not make it
-available to the primary pair's strategy. The feature does not
+Market Pair feature's related-pair dependencies. These links organize stored
+research data; the current native strategy input does not load Fundamental
+observations or make them available to strategy code. The feature does not
 provide an external data provider, financial-statement importer, economic
 calendar, or strategy selector.
 
@@ -123,48 +121,27 @@ prevents duplicate `(fundamental_id, code, datetime)` periods. JSON values may
 be scalars or objects. The Workbench stores full timestamps; month names are
 only presentation.
 
-### Point-in-time availability
+### Release timestamps and current strategy boundary
 
 `datetime` is the period represented by an observation; it does not mean that
-the value was known to the market at that time. The strategy can only see
-observations with a non-null `released_at` no later than its query time. An
-observation with no release timestamp remains stored and visible in the
-Workbench, but is deliberately excluded from the strategy data. There is no
-fallback that treats its period date as a release date.
+the value was known to the market at that time. `released_at` records the
+publication time when known. A missing release timestamp is not inferred from
+the observation period. These fields help users inspect and curate the stored
+dataset, but they are not currently loaded into a strategy run.
 
-At backtest initialization, Nikaido loads the pair's linked fundamentals and
-observations released during the configured range, plus the latest prior
-observation period for each indicator that was already released before the
-start. This provides a warm-start value without loading the entire lifetime
-history. The data is passed once into `StrategyExecutionContext`; strategy
-access does not query the database per candle. The context offers:
-
-```php
-$series = $context->fundamentals()->get($fundamentalId);
-$observations = $series?->observations('CPI', $currentTime) ?? [];
-$latest = $series?->latestAvailable('CPI', $currentTime);
-$periodValue = $series?->valueAt('CPI', $periodDate, $currentTime);
-$available = $series?->has('CPI', $currentTime) ?? false;
-```
-
-`observations($code, $knownAt)` returns the eligible observations loaded for
-the backtest range for one indicator. `latestAvailable()` chooses the
-observation with the latest observation
-period among those already released by `$currentTime`; `valueAt()` matches an
-exact observation timestamp and returns the most recently released match.
-Absent entities or codes return `null`, `false`, or an empty list rather than
-an inferred or interpolated value. The context intentionally does not expose
-all observations before the range; it keeps the latest prior period per
-indicator and every eligible observation in the range.
+The current native strategy event contains primary-pair candle information,
+completed closes, and execution context. It has no Fundamental observation
+lookup API. Adding point-in-time Fundamentals to strategy decisions requires
+extending the native data-loading and versioned strategy/plugin input
+contracts, then testing that no value is exposed before its release time.
 
 The current schema stores one value per indicator and observation timestamp;
 it does not model source provenance, revisions, or point-in-time vintages.
 When importing revised series manually, overwriting an earlier value can
-introduce look-ahead bias in historical research. Preserve vintages in a
-future schema extension before relying on revised data. Also normalize
-indicator units and identifiers consistently; Nikaido does not infer them.
-See [Strategies](../user-guide/strategies.md) for the execution context and
-example usage.
+erase research history. Preserve vintages in a future schema extension before
+relying on revised data. Also normalize indicator units and identifiers
+consistently; Nikaido does not infer them. See
+[Strategies](../user-guide/strategies.md) for the actual native inputs.
 
 The resulting statistics describe the selected historical sample under the
 implemented model. They do not establish that a strategy has a durable edge,

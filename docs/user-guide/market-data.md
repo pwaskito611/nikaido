@@ -83,49 +83,22 @@ its native input contains the primary candles, contract and execution
 configuration, and optional cash flows. Supporting related data in strategy
 decisions requires extending the versioned native input contract.
 
-For example, configure EUR/GBP as the primary pair and select:
+For example, a user can configure EUR/GBP as the primary pair and store
+EUR/GBP 1d and GBP/USD 1d as related-pair metadata. These relationships do not
+currently cause the backtest to load the additional candle series or pass
+them to the strategy. A related pair is not another backtest target and does
+not produce extra decisions or orders. The primary pair may be selected as
+its own related pair to record another timeframe, but that data also remains
+outside the current strategy input.
 
-- EUR/GBP at 1d as an additional series (the same pair can be selected when a
-  related timeframe is explicitly chosen);
-- GBP/USD at 1d.
-
-A consumer that loads those relationships would receive the primary EUR/GBP
-1h candles and the two configured 1d series. The current one-shot backtest does
-not pass these additional series to its built-in strategy. A selected related
-pair is a data dependency, not another backtest target: it does not produce
-extra strategy decisions, orders, or result rows. The primary pair may also be
-selected as its own related series to expose another timeframe of that same
-pair; this self-relation requires an explicit timeframe. Each related pair
-entry has one selected timeframe.
-
-When loaded by a consumer, each series uses the requested date range, is
-ordered by its own candle timestamps, and includes up to 200 earlier candles
-for warm-up. It is not converted or resampled between timeframes. The actual
-timeframe IDs are available in the generic strategy context; the display names
-are configured separately in the Timeframes feature.
-
-Related candles retain their actual timestamps. In the generic strategy
-context, a strategy can request an exact observation for a primary candle's
-timestamp; if no related candle exists at that timestamp, the lookup returns
-`null`. Different sessions, holidays, or timeframe boundaries are not
-forward-filled, nearest-matched, or otherwise synchronized. Check data
-coverage for every configured pair/timeframe combination.
-
-Related market pairs and related Fundamentals are separate relationships.
-The pair-to-pair relation supplies additional candle series. To link dated
-Fundamental observations, open **Workbench → Fundamentals**, create or edit a
-Fundamental, and select pairs under **Related market pairs**. A pair backtest
-receives only Fundamental entities linked directly to its primary pair;
-linking an entity only to a related pair does not make it available to the
-primary strategy. See
-[Strategies](strategies.md#fundamental-observations) and
-[Backtesting fundamentals](../concepts/backtesting-fundamentals.md) for the
-context access methods and release-time rules.
-
-Related-pair loading uses the same candle source and price fields described
-above. It does not certify that observations are complete or suitable as
-executable prices. See [Strategies](strategies.md#execution-flow-and-decision-contract)
-for the strategy access contract and example.
+Related-pair and Fundamental relationships are catalog metadata today. The
+native strategy receives only its primary pair's event data, completed closes,
+and the supported execution context; it has no lookup for related candles,
+Fundamentals, or News. These inputs require an explicit extension to the
+native loader and strategy/plugin contract before a strategy can use them.
+See [Strategies](strategies.md#data-available-to-a-strategy) for the current
+boundary and [Backtesting fundamentals](../concepts/backtesting-fundamentals.md)
+for the stored release-time fields.
 
 Manual market-price validation rejects a duplicate pair/timeframe/timestamp
 key, and the push API updates an existing candle for that key. The database

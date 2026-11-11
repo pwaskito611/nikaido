@@ -81,7 +81,9 @@ but the low reaches `100.0`, the reference is the limit `100.0` (then the
 limit cap is applied). This is a deterministic OHLC rule, not a promise of a
 live fill.
 
-Tests for buy/sell triggers, gaps, and subsequent exits are in
-[`SpecificPairBacktestDomainTest`](../../laravel/tests/Unit/Engine/Domain/SpecificPairBacktestDomainTest.php).
+Native tests for order execution and subsequent exits are in
+[`backtest_execution_tests.cpp`](../../native/modules/backtest/tests/backtest_execution_tests.cpp)
+and
+[`backtest_api_integration_tests.cpp`](../../native/modules/backtest/tests/backtest_api_integration_tests.cpp).
 Related: [order types](order-types.md), [market data](market-support.md),
 and [fees and execution](transaction-costs.md).

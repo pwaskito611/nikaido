@@ -16,8 +16,8 @@ multi-pair mechanics are detailed in
 Each pair simulation begins with the configured positive `initial_capital`.
 For a single pair, that amount is assumed to be in the pair's quote
 denomination; the application does not convert between currencies.
-The current moving-average strategy requests risk equal to 1% of its
-`StrategyExecutionContext::currentCapital`. For a reference entry price
+The current moving-average strategy requests risk equal to 1% of the C++
+strategy context's `current_capital`. For a reference entry price
 `E`, stop price `S`, and P&L multiplier `M`, its requested quantity is
 conceptually:
 
@@ -32,8 +32,8 @@ two times the entry-to-stop distance. This is a code-level strategy rule, not
 a user-configurable risk setting, and requested risk is not a guaranteed
 maximum loss.
 
-The process updates the strategy context's current capital as entry costs and
-realized exit fills change capital. That allows later strategy decisions to
+The native engine supplies the strategy with current simulated capital as
+entry costs and realized exit fills change it. Later decisions can therefore
 size from the updated amount. Actual fills, slippage, fees, gaps, and partial
 execution can make the eventual realized result differ from the sizing
 request.

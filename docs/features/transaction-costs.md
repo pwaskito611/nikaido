@@ -110,7 +110,9 @@ assumptions and data price side for every research comparison.
 
 ## Verification and related documentation
 
-Cost formulas and timing are exercised in
-[`SpecificPairBacktestDomainTest`](../../laravel/tests/Unit/Engine/Domain/SpecificPairBacktestDomainTest.php).
+Native cost formulas and timing are exercised in
+[`backtest_execution_tests.cpp`](../../native/modules/backtest/tests/backtest_execution_tests.cpp)
+and
+[`backtest_api_integration_tests.cpp`](../../native/modules/backtest/tests/backtest_api_integration_tests.cpp).
 Related: [fees and execution](../user-guide/fees-and-execution.md),
 [shared capital](shared-capital.md), and [backtest engine](backtest-engine.md).

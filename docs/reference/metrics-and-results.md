@@ -103,9 +103,9 @@ The results controller passes these values to its Blade view:
 | `stressTest` | object/array or `null` | Optional fluctuation-stress baseline/scenario output. |
 | `monteCarlo` | object/array or `null` | Optional sampled trade-sequence output. |
 
-The view also receives the result array, presented order list, a paginated
-decision list, cluster selection, and page-navigation metadata. The decision
-list is paginated at 50 rows per page. Stress and Monte Carlo structures are
+The view also receives the result array, presented order list, paginated
+orders and decisions, cluster selection, and page-navigation metadata. The
+native evaluation actions request 10 rows per page. Stress and Monte Carlo structures are
 defined by their corresponding feature pages; this page does not duplicate
 their formulas.
 

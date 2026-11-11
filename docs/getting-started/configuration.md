@@ -112,9 +112,10 @@ database prerequisites are covered in [Installation](installation.md).
 Backtest settings are submitted per run through
 `/workbench/tests/create`; they are not global `.env` settings.
 
-- **Test scope:** one market pair, or all eligible pairs in a market type.
-  Market-type runs may use shared or separate starting capital; both modes
-  queue work, so keep the queue worker running. Shared mode additionally
+- **Test scope:** **Single pair** or **Multi pair** across one category or all
+  eligible pairs. Both Workbench choices queue pair jobs, so keep the queue
+  worker running. Multi-pair runs may use shared or separate starting capital;
+  shared mode additionally
   synchronizes risk allocation across pairs.
 - **Timeframe and window:** choose a configured timeframe and a date/time range
   covered by that pair's historical candles. The application uses its local
@@ -126,12 +127,13 @@ Backtest settings are submitted per run through
   minimum quantity, quantity step, and initial margin rate. Pair price data and
   monetary values must already be normalized to USD; Nikaido does not convert
   currencies.
-- **Strategy:** the Workbench currently uses the included moving-average
-  crossover strategy; it does not offer a strategy selector or strategy
-  parameter form. The example uses 20- and 50-period EMAs with a 200-period
-  trend average, requests risk of 1% of current capital per entry, and targets
-  twice the entry-to-stop distance. A strategy decision supplies the requested
-  quantity, stop, and target.
+- **Strategy:** the built-in C++ plugin is used by default. The Workbench does
+  not offer a strategy selector or strategy-parameter form; an alternative
+  ABI-compatible plugin can be configured for the native engine through
+  `NIKAIDO_STRATEGY_LIBRARY`. The illustrative example uses 20- and 50-period
+  EMAs with a 200-period trend average, requests risk of 1% of current capital
+  per entry, and targets twice the entry-to-stop distance. These are code
+  rules, not UI settings.
 - **Execution assumptions:** fixed slippage and partial fills are optional
   and default off. Partial fills can use the backward-compatible fixed ratio
   or a per-candle traded-volume participation cap. Volume mode requires
@@ -146,9 +148,9 @@ Backtest settings are submitted per run through
   with the legacy short-borrow fee. No broker, tax, or market schedule is
   inferred; disabled or unconfigured costs are omitted.
 
-The current single-pair result is returned to the Workbench session. A
-market-type run is queued and stored for later review. Stress and Monte Carlo
-analysis are optional result-page analyses, not global runtime settings.
+Single-pair and multi-pair Workbench runs both create persisted run and
+pair-run records for later review. Stress and Monte Carlo analysis are
+optional result-page analyses, not global runtime settings.
 
 ## Market-data prerequisites
 

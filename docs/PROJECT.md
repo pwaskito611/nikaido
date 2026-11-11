@@ -2,26 +2,33 @@
 
 ## 1. About the Project
 
-Nikaido is a PHP and Laravel-based research workbench for intraday and swing
-trading research on CFD and spot market data. It helps traders organize and
-explore historical prices and related context, run candle-based backtests, and
-review results under explicit instrument, cost, and execution assumptions.
+Nikaido is a strategy research workbench for intraday and swing ideas on CFD
+and spot market data. Its C++23 native engine runs strategy decisions,
+backtests, and evaluation; Laravel provides the workbench UI, run
+configuration, data management, and queue orchestration. The workflow is
+designed to keep users focused on strategy design while bringing configuration
+and evaluation into one place, reducing the cognitive load of juggling
+separate research tools.
 
 Nikaido supports research and evaluation, not live order execution, broker
 connectivity, or trading signals. The current backtest requires a CFD contract
 profile for every pair. Spot price histories can be used for price-based
 research, but the engine does not model spot ownership, cash settlement, or
 asset custody; see [Market support](features/market-support.md) for details.
-It does not provide trading strategies or guarantee that historical results
-will predict future performance.
+The built-in strategy is an illustrative code example, not a recommended
+trading system. Historical results are not guaranteed to predict future
+performance.
 
-Nikaido uses Laravel as its application foundation, Exact for explicit domain type and data modeling, and Gauss for mathematical operations suited to the project's computational requirements.
+The native research core is implemented in C++23. Laravel remains the
+application foundation; Exact and Gauss are used in Laravel application code
+where their APIs fit the task.
 
 Development prioritizes correctness, maintainability, composability, and architectural simplicity. Abstractions and dependencies are introduced only when they provide tangible benefits for the project's actual needs.
 
 ## 2. Objectives
 
 - Provide a focused workflow for researching intraday and swing strategy ideas using user-supplied CFD or spot price histories.
+- Let users configure backtest assumptions in the UI and review evaluation results in the same workbench, reducing avoidable tooling and context switching.
 - Make market data, timeframe selection, research context, instrument assumptions, and test configuration inspectable and repeatable.
 - Evaluate historical strategy behavior while accounting for configurable transaction costs and execution assumptions.
 - Provide robustness testing to measure how sensitive strategy results are to changes in parameters, assumptions, and simulation conditions.

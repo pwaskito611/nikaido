@@ -1,6 +1,7 @@
 # Testing architecture
 
-Nikaido uses PHPUnit 11 through Laravel's test runner. The root
+Nikaido uses PHPUnit 11 for Laravel/application behavior and CTest for native
+C++ behavior. The root
 configuration is in [`phpunit.xml`](../../phpunit.xml),
 dependencies and the Composer test script are declared in
 [`composer.json`](../../composer.json), and the application test base class is
@@ -19,6 +20,11 @@ The names are the configured PHPUnit suite names; test file and namespace
 names include some legacy groupings such as `Engine`, `Workbench`, and
 `Strategy`. There is no separately configured `Integration` suite or
 `tests/Integration/` directory in the current tree.
+
+Native tests are declared by [`native/CMakeLists.txt`](../../native/CMakeLists.txt)
+and exercise the strategy plugin, C ABI, backtest runtime/repositories, and
+evaluation kernels. They are built with the native C++23 targets and run
+through CTest, independently of PHPUnit.
 
 Tests in both suites can extend `Tests\TestCase`, which extends Laravel's
 `Illuminate\Foundation\Testing\TestCase`. Unit tests for isolated logic may
@@ -78,3 +84,10 @@ php artisan test --compact laravel/tests/Unit/ExampleTest.php
 The PHPUnit suite names are `Unit` and `Feature`; `phpunit.xml` also provides
 the corresponding test directories. Use the project's normal
 dependency-installation setup first so `vendor/bin` and PHPUnit are available.
+
+Build and run the native suite from the repository root:
+
+```sh
+cmake --build native/build-clang23 --parallel 2
+ctest --test-dir native/build-clang23 --output-on-failure
+```

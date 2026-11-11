@@ -24,8 +24,8 @@ Stop it with:
 php artisan nikaido:stop
 ```
 
-Single-pair and market-type runs are queued, so the jobs worker started by the
-engine must remain available. Check that the configured database is reachable
+Single-pair and multi-pair Workbench runs are queued, so the jobs worker
+started by the engine must remain available. Check that the configured database is reachable
 and migrations are complete before opening the Workbench. Database connection
 errors are infrastructure errors, not empty-history results.
 
@@ -34,7 +34,7 @@ errors are infrastructure errors, not empty-history results.
 1. Confirm the pair, timeframe, and historical coverage in Market Prices.
    Verify warm-up data before the chosen start date; the current strategy
    needs up to 200 previous candles.
-2. Open `/workbench/tests/create` and select **Specific pair test**.
+2. Open `/workbench/tests/create` and select **Single pair**.
 3. Select the market pair and configured timeframe, then set a date/time
    start and end that are covered by the data.
 4. Enter positive initial capital. It is not a user-editable position-size
@@ -55,7 +55,7 @@ stored timestamps.
 
 ## Run a market type with multiple pairs
 
-Select **Market type test**, choose the market type and timeframe, then
+Select **Multi pair**, choose a category (or all categories) and timeframe, then
 configure the same date range, initial capital, schedule, execution assumptions,
 and costs. Choose **Shared portfolio capital** to allocate entry risk across
 pair results, or **Separate capital per pair** to keep independent accounts.

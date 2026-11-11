@@ -18,13 +18,11 @@ different assessments for different market pairs.
   impact starts; `impact_duration_seconds` is its length.
 - `relevance_score` and `confidence_score` are each in the range `0–1`.
 
-The strategy receives only data loaded for its primary pair and can inspect
-it using `StrategyExecutionContext::news()`. Call `availableAt($knownAt)` for
-articles known by a decision time, or `impactActiveAt($knownAt)` for
-assessments whose configured impact window is active at that time. The
-backtest includes an earlier article when its impact window overlaps the
-selected run range. Impact assessments do not automatically change backtest
-orders or results; the strategy must explicitly use them.
+News and pair-impact records are stored in the Workbench, but the current
+native strategy input does not load or expose them. The built-in strategy
+cannot currently use article availability or impact windows to make
+decisions. Supporting news-driven strategies requires extending the native
+data-loading and versioned strategy/plugin input contracts.
 
 Do not set `available_at` to an earlier time than the real information
 release, and do not compute historical impact assessments using price

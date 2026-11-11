@@ -2,15 +2,15 @@
 
 ## What can execute concurrently
 
-Single-pair backtests execute synchronously in the web request. The Workbench
-and specific-pair API controller actions disable PHP's execution time limit
-for these runs, so PHP does not terminate a long backtest due to
-`max_execution_time`. This does not disable timeouts imposed by the web server,
-reverse proxy, client, or other infrastructure. A market-type run creates one
-queued job for each eligible pair. With multiple queue workers, separate pairs
-may run concurrently; each individual pair simulation still walks its own
-candles sequentially. Nikaido does not parallelize candles within one pair or
-run a single strategy instance concurrently across instruments.
+Workbench single-pair and market-type runs both create queued pair jobs. The
+specific-pair API endpoint is a separate synchronous request. The Workbench
+initiator rejects the `sync` queue driver rather than running its backtest
+inline. With multiple queue workers, separate pair jobs may run concurrently;
+each individual pair simulation still walks its own candles sequentially.
+Nikaido does not parallelize candles within one pair or run a single strategy
+instance concurrently across instruments. The synchronous API disables PHP's
+execution time limit, but external server, proxy, client, and OS limits still
+apply.
 
 Evaluation result requests (session, persisted pair, and persisted overall)
 also disable PHP's execution time limit. The Laravel native-engine adapter

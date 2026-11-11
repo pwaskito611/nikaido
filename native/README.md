@@ -151,11 +151,15 @@ filled and closed outside that schedule.
 Backtest and evaluation CLI actions use `nikaido_execute` internally; PHP
 communicates only with the native executable through JSON and Symfony Process.
 
-The runtime currently supports the built-in strategy only. It does not accept
-custom strategy decisions or limit-entry intents, or serialize the Laravel
-result object. Cash-flow input follows the existing eligibility rule for
-confirmed/paid dividend adjustments. Random slippage is deterministic for a
-given seed but uses a native xorshift stream, not PHP's `Randomizer` sequence.
+The engine loads the built-in strategy plugin by default and can load another
+ABI-compatible C++ plugin through `NIKAIDO_STRATEGY_LIBRARY`; the Workbench
+does not provide a per-run strategy selector. The plugin ABI returns signal,
+stop, target, and quantity decisions, but does not currently include
+limit-entry intents. The engine serializes its native result contract rather
+than a Laravel result object. Cash-flow input follows the existing
+eligibility rule for confirmed/paid dividend adjustments. Random slippage is
+deterministic for a given seed but uses a native xorshift stream, not PHP's
+`Randomizer` sequence.
 Schedule times/weekdays use the supplied timestamp's wall-clock fields; the
 timestamp-microsecond field is used for date bounds and cash-flow ordering.
 

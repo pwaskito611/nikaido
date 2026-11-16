@@ -48,6 +48,123 @@ typedef struct {
 } NkbBacktestCashFlow;
 
 typedef struct {
+    int64_t id;
+    uint64_t market_pair_id;
+    const char *event_type;
+    const char *status;
+    int32_t has_announced_at;
+    int32_t has_ex_date;
+    int32_t has_record_date;
+    int32_t has_payable_at;
+    int64_t announced_at_timestamp_micros;
+    int64_t ex_date_timestamp_micros;
+    int64_t record_date_timestamp_micros;
+    int64_t payable_at_timestamp_micros;
+    int64_t available_at_timestamp_micros;
+    int64_t visible_at_timestamp_micros;
+    double amount_per_unit;
+    const char *source;
+} NkbStrategyCashFlow;
+
+typedef struct {
+    uint64_t market_pair_id;
+    uint64_t timeframe_type_id;
+    const char *base;
+    const char *quote;
+    const NkbBacktestInputCandle *candles;
+    uint64_t candle_count;
+} NkbStrategyRelatedPairSeries;
+
+typedef struct {
+    uint64_t id;
+    uint64_t fundamental_id;
+    uint64_t market_pair_id;
+    const char *fundamental_name;
+    const char *category;
+    const char *code;
+    const char *name;
+    const char *value_json;
+    int64_t datetime_timestamp_micros;
+    int64_t released_at_timestamp_micros;
+    int64_t visible_at_timestamp_micros;
+} NkbStrategyFundamentalObservation;
+
+typedef struct {
+    uint64_t id;
+    uint64_t market_pair_id;
+    const char *source;
+    const char *title;
+    const char *content;
+    int64_t published_at_timestamp_micros;
+    int64_t available_at_timestamp_micros;
+    int64_t impact_starts_at_timestamp_micros;
+    int64_t impact_ends_at_timestamp_micros;
+    double relevance_score;
+    double impact_score;
+    double confidence_score;
+    const char *assessment_method;
+} NkbStrategyNewsItem;
+
+typedef struct {
+    uint64_t market_pair_id;
+    uint64_t timeframe_type_id;
+    const char *base;
+    const char *quote;
+    int32_t has_candle;
+    NkbBacktestInputCandle candle;
+} NkbStrategyRelatedPair;
+
+typedef struct {
+    uint64_t id;
+    int32_t signal;
+    int32_t entry_status;
+    int32_t exit_status;
+    int32_t is_closed;
+    int32_t pending_exit_reason;
+    double entry_price;
+    double stop_loss;
+    double take_profit;
+    double strategy_quantity;
+    double requested_position_size;
+    double position_size;
+    double remaining_entry_quantity;
+    double remaining_position_size;
+    double closed_position_size;
+    double realized_profit_loss;
+    int64_t open_timestamp_micros;
+} NkbStrategyActiveOrder;
+
+typedef struct {
+    double current_capital;
+    double pnl_per_price_unit;
+    int32_t has_active_order;
+    NkbStrategyActiveOrder active_order;
+    const NkbStrategyRelatedPair *related_pairs;
+    uint64_t related_pair_count;
+    const NkbStrategyFundamentalObservation *fundamental_observations;
+    uint64_t fundamental_observation_count;
+    const NkbStrategyCashFlow *cash_flows;
+    uint64_t cash_flow_count;
+    const NkbStrategyNewsItem *news_items;
+    uint64_t news_item_count;
+} NkbStrategyContext;
+
+typedef struct {
+    int32_t phase;
+    const char *timestamp;
+    double current_price;
+    double current_bid;
+    double current_ask;
+    int32_t has_previous_candle;
+    double previous_low;
+    double previous_high;
+    double previous_bid_low;
+    double previous_ask_high;
+    const double *previous_closes;
+    uint64_t previous_close_count;
+} NkbStrategyEvent;
+
+typedef struct {
     int64_t from_timestamp_micros;
     int64_t to_timestamp_micros;
     int32_t active_from_minute;
@@ -85,6 +202,14 @@ typedef struct {
     int32_t trade_cost_methods[7];
     int32_t trade_cost_component_enabled[7];
     int32_t trade_cost_applies_to[7];
+    const NkbStrategyRelatedPairSeries *strategy_related_pairs;
+    uint64_t strategy_related_pair_count;
+    const NkbStrategyFundamentalObservation *strategy_fundamental_observations;
+    uint64_t strategy_fundamental_observation_count;
+    const NkbStrategyNewsItem *strategy_news_items;
+    uint64_t strategy_news_item_count;
+    const NkbStrategyCashFlow *strategy_cash_flows;
+    uint64_t strategy_cash_flow_count;
 } NkbBacktestRuntimeConfig;
 
 typedef struct {
@@ -125,6 +250,7 @@ typedef struct {
 
 typedef struct {
     uint64_t id;
+    int64_t open_timestamp_micros;
     int32_t signal;
     int32_t is_closed;
     char open_timestamp[32];
@@ -666,6 +792,11 @@ enum {
     NKB_RUNTIME_FILL_EXIT = 1,
     NKB_RUNTIME_FILL_STATUS_FILLED = 1,
     NKB_RUNTIME_FILL_STATUS_PARTIAL = 2,
+    NKB_STRATEGY_EXIT_NOT_REQUESTED = 0,
+    NKB_STRATEGY_EXIT_PENDING = 1,
+    NKB_STRATEGY_EXIT_PARTIALLY_FILLED = 2,
+    NKB_STRATEGY_EXIT_FILLED = 3,
+    NKB_STRATEGY_EXIT_CANCELLED = 4,
 };
 
 enum {
@@ -918,6 +1049,13 @@ NIKAIDO_NATIVE_API int32_t nkb_strategy_step(
     uint64_t previous_close_count,
     double current_capital,
     double pnl_per_price_unit,
+    NkbStrategyDecision* output
+);
+
+NIKAIDO_NATIVE_API int32_t nkb_strategy_step_v2(
+    NkbStrategyState* state,
+    const NkbStrategyEvent* event,
+    const NkbStrategyContext* context,
     NkbStrategyDecision* output
 );
 

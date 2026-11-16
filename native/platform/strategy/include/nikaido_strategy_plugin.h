@@ -7,16 +7,15 @@
 extern "C" {
 #endif
 
-enum { NKB_STRATEGY_PLUGIN_ABI_VERSION = 1 };
+enum { NKB_STRATEGY_PLUGIN_ABI_VERSION = 2 };
 
 typedef void (*NkbStrategyPluginStateInit)(NkbStrategyState *);
 typedef int32_t (*NkbStrategyPluginStateLoad)(
     NkbStrategyState *, int32_t, double, int32_t, double, const double *,
     uint64_t, int32_t, int32_t, const char *, const char *);
-typedef int32_t (*NkbStrategyPluginEvaluate)(
-    NkbStrategyState *, int32_t, const char *, double, double, double, int32_t,
-    double, double, double, double, const double *, uint64_t, double, double,
-    NkbStrategyDecision *);
+typedef int32_t (*NkbStrategyPluginEvaluateV2)(
+  NkbStrategyState *, const NkbStrategyEvent *, const NkbStrategyContext *,
+  NkbStrategyDecision *);
 
 typedef struct {
   uint32_t abi_version;
@@ -26,14 +25,14 @@ typedef struct {
   const char *version;
   NkbStrategyPluginStateInit initialize_state;
   NkbStrategyPluginStateLoad load_state;
-  NkbStrategyPluginEvaluate evaluate;
-} NkbStrategyPluginApiV1;
+  NkbStrategyPluginEvaluateV2 evaluate;
+} NkbStrategyPluginApiV2;
 
-typedef const NkbStrategyPluginApiV1 *
-(*NkbStrategyPluginEntry)(uint32_t host_abi_version);
+typedef const NkbStrategyPluginApiV2 *
+(*NkbStrategyPluginEntryV2)(uint32_t host_abi_version);
 
-NIKAIDO_NATIVE_API const NkbStrategyPluginApiV1 *
-nkb_strategy_plugin_v1(uint32_t host_abi_version);
+NIKAIDO_NATIVE_API const NkbStrategyPluginApiV2 *
+nkb_strategy_plugin_v2(uint32_t host_abi_version);
 
 #ifdef __cplusplus
 }

@@ -31,12 +31,16 @@ warm-up. Each candle is presented as seven ordered phases:
 `open`, `low`, `mid_low`, `midpoint`, `mid_high`, `high`, and `close`. The
 event stream does not expose future candles.
 
-The execution context currently contains `current_capital` and
-`pnl_per_price_unit`. The optional strategy state is returned with each
-decision and supplied on the next event. Use it for strategy-owned rolling
-history, pending signals, and timestamps; order and position state remain the
-engine's responsibility. Return a decision and updated state, or an explicit
-`StrategyError` for invalid input or values.
+The execution context is a read-only snapshot for the current event. It
+contains `current_capital`, `pnl_per_price_unit`, the active order/position
+when one exists, the latest completed candle for each configured related pair,
+and point-in-time arrays of eligible Fundamental observations, cash-flow
+events, and News items. These extra datasets inform a decision; a strategy
+decision still applies only to the primary pair being simulated. Order and
+position state remain owned by the engine. The optional strategy state is
+returned with each decision and supplied on the next event; use it for
+strategy-owned rolling indicators and pending signals. Return a decision and
+updated state, or an explicit `StrategyError` for invalid input or values.
 
 The built-in example uses fast and slow EMAs (20 and 50 closes) with a 200
 close trend history. It analyzes completed closes, carries a qualifying
@@ -52,8 +56,9 @@ details.
 The standalone engine loads the strategy plugin through the versioned C ABI
 declared in
 [`nikaido_strategy_plugin.h`](../../native/platform/strategy/include/nikaido_strategy_plugin.h).
-The plugin exports `nkb_strategy_plugin_v1` and provides state initialization,
-state loading, and event evaluation functions. The built-in ABI adapter is in
+The version-2 plugin exports `nkb_strategy_plugin_v2` and provides state
+initialization, state loading, and structured event/context evaluation
+functions. The built-in ABI adapter is in
 [`src/Strategy/ffi.cpp`](../../src/Strategy/ffi.cpp), with its plugin entry in
 [`src/Strategy/plugin.cpp`](../../src/Strategy/plugin.cpp).
 
@@ -62,15 +67,36 @@ Laravel, HTTP, and database access. The native runtime calls the plugin within
 one process for the ordered event stream. Laravel starts the native CLI for a
 run; it does not call PHP strategy code once per event.
 
-## Data available to a strategy
+## Point-in-time context
 
-The current strategy input contains the primary pair's event data and
-completed closes, plus capital and P&L sizing context. It does not contain
-related-pair candle series, Fundamental observations, or News articles, even
-though those records can be managed elsewhere in the Workbench. A strategy
-that needs those inputs requires a deliberate extension to the versioned
-native strategy/plugin contract and the data-loading path; the current UI data
-relationships do not make those values available to C++ automatically.
+- **Active order:** the primary pair's order/position state immediately before
+     the current intrabar phase is processed. At the first event that creates an
+     order, the context has no active order; subsequent events see its current
+     entry/exit status and remaining position.
+- **Related pairs:** one latest completed candle per configured related pair.
+     A candle is exposed only after a later candle timestamp confirms that its
+     interval has completed. The current forming candle is never included.
+- **Fundamentals:** observations are exposed only when both the observation
+     period (`datetime`) and `released_at` are no later than the event timestamp.
+     An observation without `released_at` is excluded.
+- **News:** an item is exposed only after both `published_at` and
+     `available_at` are no later than the event timestamp. Impact-window start
+     and end timestamps are provided so the strategy can decide whether an
+     available assessment is active.
+- **Cash flows:** events are exposed only after their announcement and
+     `available_at` timestamps. Their ex-date, record date, payable date, status,
+     amount, and source are context data; accounting application remains the
+     engine's responsibility.
+
+These are informational inputs for the primary pair's decision, not permission
+to place orders on related pairs. All arrays are preloaded by the native
+backtest repository; strategy code under `src/` performs no database queries.
+Missing timestamps are not inferred. Fundamental data has no revision history,
+so preserve point-in-time values and set release timestamps accurately;
+overwriting an old observation can otherwise replace the value a historical
+run would have seen. See [Market data](market-data.md#related-market-pair-data),
+[Backtesting fundamentals](../concepts/backtesting-fundamentals.md), and
+[News](news.md) for storage details.
 
 The engine owns entry validation, order lifecycle, fill timing, quotes,
 partial fills, costs, exits, and capital accounting. A strategy supplies

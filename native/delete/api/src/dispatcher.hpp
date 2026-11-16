@@ -9,6 +9,6 @@ namespace nikaido::api {
 
 std::int32_t dispatch(const NkbApiRequest &request, NkbApiResponse &response);
 
-}
+} // namespace nikaido::api
 
 #endif

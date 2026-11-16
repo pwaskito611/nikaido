@@ -14,6 +14,10 @@
 namespace nikaido::engine {
 namespace {
 
+// ════════════════════════════════════════════════════════════════════════════
+// JSON input helpers
+// ════════════════════════════════════════════════════════════════════════════
+
 const iguana::jvalue &required(const iguana::jvalue &value,
                                std::string_view key) {
   if (!value.is_object()) {
@@ -69,6 +73,10 @@ bool bool_value(const iguana::jvalue &value, std::string_view field) {
   return value.get<bool>();
 }
 
+// ════════════════════════════════════════════════════════════════════════════
+// JSON output helpers
+// ════════════════════════════════════════════════════════════════════════════
+
 std::string number(double value) {
   if (!std::isfinite(value)) {
     return "null";
@@ -83,27 +91,53 @@ std::string number(double value) {
   return std::string(buffer, end);
 }
 
+// Output identik dengan lambda metrics_json() yang sebelumnya diduplikasi
+// di session_stress dan persisted_stress.
+std::string stress_metrics_json(const NkbStressMetrics &metrics) {
+  std::string json = "{\"hasProfitFactor\":";
+  json += metrics.has_profit_factor == 1 ? "true" : "false";
+  json += ",\"values\":[";
+  for (std::size_t index = 0; index < std::size(metrics.values); ++index) {
+    if (index != 0) {
+      json.push_back(',');
+    }
+    json += number(metrics.values[index]);
+  }
+  json += "]}";
+  return json;
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// Native buffer helpers
+// ════════════════════════════════════════════════════════════════════════════
+
 std::size_t buffer_size(std::uint64_t capacity) {
   if (capacity > std::numeric_limits<std::size_t>::max()) {
-    throw std::length_error("Native evaluation response exceeds addressable memory.");
+    throw std::length_error(
+        "Native evaluation response exceeds addressable memory.");
   }
   return static_cast<std::size_t>(capacity);
 }
 
-std::uint64_t grow_buffer(std::uint64_t current,
-                          std::uint64_t required) {
+std::uint64_t grow_buffer(std::uint64_t current, std::uint64_t required) {
   const auto maximum =
       static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max());
   if (current >= maximum) {
-    throw std::length_error("Native evaluation response exceeds addressable memory.");
+    throw std::length_error(
+        "Native evaluation response exceeds addressable memory.");
   }
   const auto doubled = current > maximum / 2 ? maximum : current * 2;
   const auto next = std::max(doubled, required);
   if (next <= current || next > maximum) {
-    throw std::length_error("Native evaluation response exceeds addressable memory.");
+    throw std::length_error(
+        "Native evaluation response exceeds addressable memory.");
   }
   return next;
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// Database configuration
+// ════════════════════════════════════════════════════════════════════════════
 
 struct Database {
   std::string host;
@@ -125,11 +159,16 @@ struct Database {
         unsigned_value(required(credentials, "port"), "database.port");
     if (host.empty() || username.empty() || database.empty() ||
         port_value == 0 || port_value > 65535) {
-      throw std::invalid_argument("Native database environment is incomplete or invalid.");
+      throw std::invalid_argument(
+          "Native database environment is incomplete or invalid.");
     }
     port = static_cast<std::uint32_t>(port_value);
   }
 };
+
+// ════════════════════════════════════════════════════════════════════════════
+// Error translation
+// ════════════════════════════════════════════════════════════════════════════
 
 class ApiFailure final : public std::runtime_error {
 public:
@@ -162,8 +201,7 @@ EvaluationApiResult api_error(std::int32_t status,
                               std::string_view operation) {
   if (status == NKB_STATUS_EVALUATION_WORKLOAD_LIMIT_EXCEEDED) {
     return {status, status_code(status),
-            "Overall evaluation results exceed the 16 MiB safety limit.",
-            {}};
+            "Overall evaluation results exceed the 16 MiB safety limit.", {}};
   }
   return {status, status_code(status),
           "Native " + std::string(operation) + " failed with status " +
@@ -175,6 +213,10 @@ void throw_api_error(std::int32_t status, std::string_view operation) {
   const auto error = api_error(status, operation);
   throw ApiFailure(error.status, error.message);
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// Native call helper
+// ════════════════════════════════════════════════════════════════════════════
 
 template <typename Input, typename Output>
 std::int32_t execute_api(std::uint32_t operation, const Input &input,
@@ -194,6 +236,10 @@ std::int32_t execute_api(std::uint32_t operation, const Input &input,
   }
   return status;
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// Operation: evaluation_page  (persisted)
+// ════════════════════════════════════════════════════════════════════════════
 
 std::string evaluation_page(const iguana::jvalue &input,
                             const Database &database) {
@@ -233,30 +279,28 @@ std::string evaluation_page(const iguana::jvalue &input,
     NkbApiPersistedEvaluationPageOutput output{};
     output.json = json.data();
     output.json_capacity = capacity;
-    NkbApiRequest request{};
-    request.version = NKB_API_VERSION;
-    request.module = NKB_API_MODULE_EVALUATION;
-    request.operation = NKB_API_OPERATION_LOAD_PERSISTED_EVALUATION_PAGE;
-    request.input = &native_input;
-    request.input_size = sizeof(native_input);
-    NkbApiResponse response{};
-    response.output = &output;
-    response.output_capacity = sizeof(output);
-    const auto status = nikaido_execute(&request, &response);
+    std::uint64_t output_size{};
+    const auto status =
+        execute_api(NKB_API_OPERATION_LOAD_PERSISTED_EVALUATION_PAGE,
+                    native_input, output, &output_size);
     if (status == NKB_STATUS_OVERFLOW) {
       const auto required =
-          response.output_size < std::numeric_limits<std::uint64_t>::max()
-              ? response.output_size + 1
-              : response.output_size;
+          output_size < std::numeric_limits<std::uint64_t>::max()
+              ? output_size + 1
+              : output_size;
       capacity = grow_buffer(capacity, required);
       continue;
     }
     if (status != NKB_STATUS_OK) {
       throw_api_error(status, "evaluation page");
     }
-    return std::string(json.data(), static_cast<std::size_t>(response.output_size));
+    return std::string(json.data(), static_cast<std::size_t>(output_size));
   }
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// Operation: session_evaluation_page  (in-memory)
+// ════════════════════════════════════════════════════════════════════════════
 
 std::string session_evaluation_page(const iguana::jvalue &input) {
   const auto result_json =
@@ -294,6 +338,10 @@ std::string session_evaluation_page(const iguana::jvalue &input) {
   }
 }
 
+// ════════════════════════════════════════════════════════════════════════════
+// Operation: session_stress
+// ════════════════════════════════════════════════════════════════════════════
+
 std::string session_stress(const iguana::jvalue &input) {
   const auto result_json =
       string_value(required(input, "result_json"), "result_json");
@@ -308,22 +356,13 @@ std::string session_stress(const iguana::jvalue &input) {
   if (status != NKB_STATUS_OK) {
     throw_api_error(status, "session stress metrics");
   }
-  const auto metrics_json = [](const NkbStressMetrics &metrics) {
-    std::string json = "{\"hasProfitFactor\":";
-    json += metrics.has_profit_factor == 1 ? "true" : "false";
-    json += ",\"values\":[";
-    for (std::size_t index = 0; index < std::size(metrics.values); ++index) {
-      if (index != 0) {
-        json.push_back(',');
-      }
-      json += number(metrics.values[index]);
-    }
-    json += "]}";
-    return json;
-  };
-  return "{\"baseline\":" + metrics_json(output.baseline) +
-         ",\"scenario\":" + metrics_json(output.scenario) + "}";
+  return "{\"baseline\":" + stress_metrics_json(output.baseline) +
+         ",\"scenario\":" + stress_metrics_json(output.scenario) + "}";
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// Operation: session_spread_stress
+// ════════════════════════════════════════════════════════════════════════════
 
 std::string session_spread_stress(const iguana::jvalue &input) {
   const auto result_json =
@@ -364,6 +403,10 @@ std::string session_spread_stress(const iguana::jvalue &input) {
   }
 }
 
+// ════════════════════════════════════════════════════════════════════════════
+// Operation: persisted_stress
+// ════════════════════════════════════════════════════════════════════════════
+
 std::string persisted_stress(const iguana::jvalue &input,
                              const Database &database) {
   const auto run_id = unsigned_value(required(input, "run_id"), "run_id");
@@ -395,22 +438,13 @@ std::string persisted_stress(const iguana::jvalue &input,
   if (status != NKB_STATUS_OK) {
     throw_api_error(status, "persisted stress metrics");
   }
-  const auto metrics_json = [](const NkbStressMetrics &metrics) {
-    std::string json = "{\"hasProfitFactor\":";
-    json += metrics.has_profit_factor == 1 ? "true" : "false";
-    json += ",\"values\":[";
-    for (std::size_t index = 0; index < std::size(metrics.values); ++index) {
-      if (index != 0) {
-        json.push_back(',');
-      }
-      json += number(metrics.values[index]);
-    }
-    json += "]}";
-    return json;
-  };
-  return "{\"baseline\":" + metrics_json(output.baseline) +
-         ",\"scenario\":" + metrics_json(output.scenario) + "}";
+  return "{\"baseline\":" + stress_metrics_json(output.baseline) +
+         ",\"scenario\":" + stress_metrics_json(output.scenario) + "}";
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// Operation: persisted_spread_stress
+// ════════════════════════════════════════════════════════════════════════════
 
 std::string persisted_spread_stress(const iguana::jvalue &input,
                                     const Database &database) {
@@ -448,21 +482,15 @@ std::string persisted_spread_stress(const iguana::jvalue &input,
     NkbPersistedSpreadStressOutput output{};
     output.json = json.data();
     output.json_capacity = capacity;
-    NkbApiRequest request{};
-    request.version = NKB_API_VERSION;
-    request.module = NKB_API_MODULE_EVALUATION;
-    request.operation = NKB_API_OPERATION_CALCULATE_PERSISTED_SPREAD_STRESS;
-    request.input = &native_input;
-    request.input_size = sizeof(native_input);
-    NkbApiResponse response{};
-    response.output = &output;
-    response.output_capacity = sizeof(output);
-    const auto status = nikaido_execute(&request, &response);
+    std::uint64_t output_size{};
+    const auto status =
+        execute_api(NKB_API_OPERATION_CALCULATE_PERSISTED_SPREAD_STRESS,
+                    native_input, output, &output_size);
     if (status == NKB_STATUS_OVERFLOW) {
       const auto required =
-          response.output_size < std::numeric_limits<std::uint64_t>::max()
-              ? response.output_size + 1
-              : response.output_size;
+          output_size < std::numeric_limits<std::uint64_t>::max()
+              ? output_size + 1
+              : output_size;
       capacity = grow_buffer(capacity, required);
       native_input.output_capacity_limit = capacity;
       continue;
@@ -470,9 +498,16 @@ std::string persisted_spread_stress(const iguana::jvalue &input,
     if (status != NKB_STATUS_OK) {
       throw_api_error(status, "persisted spread stress");
     }
+    // Pertahankan konstruksi asli: std::string(json.data()).
+    // Menggunakan (data, output_size) identik untuk JSON tanpa null,
+    // tapi dikembalikan ke bentuk asli untuk menjamin wire compatibility.
     return std::string(json.data());
   }
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// Operation: persisted Monte Carlo (pair / overall)
+// ════════════════════════════════════════════════════════════════════════════
 
 std::string persisted_monte_carlo(const iguana::jvalue &input,
                                   const Database &database, bool overall) {
@@ -500,77 +535,88 @@ std::string persisted_monte_carlo(const iguana::jvalue &input,
       random_seed > std::numeric_limits<std::uint32_t>::max()) {
     throw std::invalid_argument("Monte Carlo options are out of range.");
   }
-  const auto configuration = overall
-                                 ? string_value(required(input, "configuration_json"),
-                                                "configuration_json")
-                                 : std::string{};
+  const auto configuration =
+      overall ? string_value(required(input, "configuration_json"),
+                             "configuration_json")
+              : std::string{};
   const auto market_type_name =
       overall ? string_value(required(input, "market_type_name"),
                              "market_type_name")
               : std::string{};
 
   if (simulation_count > std::vector<NkbMonteCarloResult>{}.max_size()) {
-    throw std::length_error("Monte Carlo result count exceeds addressable memory.");
+    throw std::length_error(
+        "Monte Carlo result count exceeds addressable memory.");
   }
   std::vector<NkbMonteCarloResult> results(
       static_cast<std::size_t>(simulation_count));
   NkbPersistedMonteCarloOutput output{};
   output.results = results.data();
   output.result_capacity = simulation_count;
-  NkbApiRequest request{};
-  request.version = NKB_API_VERSION;
-  request.module = NKB_API_MODULE_EVALUATION;
-  request.operation = overall
-                          ? NKB_API_OPERATION_RUN_PERSISTED_OVERALL_MONTE_CARLO
-                          : NKB_API_OPERATION_RUN_PERSISTED_MONTE_CARLO;
-  NkbApiPersistedMonteCarloInput pair_input{};
-  NkbApiPersistedOverallMonteCarloInput overall_input{};
+
+  std::int32_t status{};
   if (overall) {
-    overall_input.host = database.host.c_str();
-    overall_input.username = database.username.c_str();
-    overall_input.password = database.password.c_str();
-    overall_input.database = database.database.c_str();
-    overall_input.configuration_json = configuration.c_str();
-    overall_input.market_type_name = market_type_name.c_str();
-    overall_input.port = database.port;
-    overall_input.run_id = run_id;
-    overall_input.pair_run_id = 0;
-    overall_input.simulation_count = simulation_count;
-    overall_input.trades_per_simulation = trades_per_simulation;
-    overall_input.method = static_cast<std::int32_t>(method);
-    overall_input.risk_model = static_cast<std::int32_t>(risk_model);
-    overall_input.initial_capital = initial_capital;
-    overall_input.drawdown_threshold_percent = drawdown_threshold;
-    overall_input.random_seed = static_cast<std::uint32_t>(random_seed);
-    request.input = &overall_input;
-    request.input_size = sizeof(overall_input);
+    NkbApiPersistedOverallMonteCarloInput native_input{};
+    native_input.host = database.host.c_str();
+    native_input.username = database.username.c_str();
+    native_input.password = database.password.c_str();
+    native_input.database = database.database.c_str();
+    native_input.configuration_json = configuration.c_str();
+    native_input.market_type_name = market_type_name.c_str();
+    native_input.port = database.port;
+    native_input.run_id = run_id;
+    native_input.pair_run_id = 0;
+    native_input.simulation_count = simulation_count;
+    native_input.trades_per_simulation = trades_per_simulation;
+    native_input.method = static_cast<std::int32_t>(method);
+    native_input.risk_model = static_cast<std::int32_t>(risk_model);
+    native_input.initial_capital = initial_capital;
+    native_input.drawdown_threshold_percent = drawdown_threshold;
+    native_input.random_seed = static_cast<std::uint32_t>(random_seed);
+    status = execute_api(
+        NKB_API_OPERATION_RUN_PERSISTED_OVERALL_MONTE_CARLO, native_input,
+        output);
   } else {
-    pair_input.host = database.host.c_str();
-    pair_input.username = database.username.c_str();
-    pair_input.password = database.password.c_str();
-    pair_input.database = database.database.c_str();
-    pair_input.port = database.port;
-    pair_input.run_id = run_id;
-    pair_input.pair_run_id = pair_run_id;
-    pair_input.simulation_count = simulation_count;
-    pair_input.trades_per_simulation = trades_per_simulation;
-    pair_input.method = static_cast<std::int32_t>(method);
-    pair_input.risk_model = static_cast<std::int32_t>(risk_model);
-    pair_input.initial_capital = initial_capital;
-    pair_input.drawdown_threshold_percent = drawdown_threshold;
-    pair_input.random_seed = static_cast<std::uint32_t>(random_seed);
-    request.input = &pair_input;
-    request.input_size = sizeof(pair_input);
+    NkbApiPersistedMonteCarloInput native_input{};
+    native_input.host = database.host.c_str();
+    native_input.username = database.username.c_str();
+    native_input.password = database.password.c_str();
+    native_input.database = database.database.c_str();
+    native_input.port = database.port;
+    native_input.run_id = run_id;
+    native_input.pair_run_id = pair_run_id;
+    native_input.simulation_count = simulation_count;
+    native_input.trades_per_simulation = trades_per_simulation;
+    native_input.method = static_cast<std::int32_t>(method);
+    native_input.risk_model = static_cast<std::int32_t>(risk_model);
+    native_input.initial_capital = initial_capital;
+    native_input.drawdown_threshold_percent = drawdown_threshold;
+    native_input.random_seed = static_cast<std::uint32_t>(random_seed);
+    status = execute_api(
+        NKB_API_OPERATION_RUN_PERSISTED_MONTE_CARLO, native_input, output);
   }
-  NkbApiResponse response{};
-  response.output = &output;
-  response.output_capacity = sizeof(output);
-  const auto status = nikaido_execute(&request, &response);
   if (status != NKB_STATUS_OK) {
     throw_api_error(status, "persisted Monte Carlo");
   }
 
+  // Named intermediate agar tiap kelompok metrics dapat ditelusuri.
   const auto &summary = output.summary;
+  const auto final_equity_metrics =
+      "{\"median\":" + number(summary.final_equity_median) +
+      ",\"mean\":" + number(summary.final_equity_mean) +
+      ",\"p5\":" + number(summary.final_equity_p5) +
+      ",\"p25\":" + number(summary.final_equity_p25) +
+      ",\"p75\":" + number(summary.final_equity_p75) +
+      ",\"p95\":" + number(summary.final_equity_p95) + "}";
+  const auto drawdown_percent_metrics =
+      "{\"median\":" + number(summary.maximum_drawdown_percent_median) +
+      ",\"p95\":" + number(summary.maximum_drawdown_percent_p95) +
+      ",\"worst\":" + number(summary.maximum_drawdown_percent_worst) + "}";
+  const auto drawdown_amount_metrics =
+      "{\"median\":" + number(summary.maximum_drawdown_amount_median) +
+      ",\"p95\":" + number(summary.maximum_drawdown_amount_p95) +
+      ",\"worst\":" + number(summary.maximum_drawdown_amount_worst) + "}";
+
   std::string json = "{\"tradesPerSimulation\":" +
                      std::to_string(output.trades_per_simulation) +
                      ",\"equities\":[";
@@ -594,22 +640,12 @@ std::string persisted_monte_carlo(const iguana::jvalue &input,
     }
     json += number(results[index].maximum_drawdown_amount);
   }
-  json += "],\"metrics\":{\"finalEquity\":{\"median\":" +
-          number(summary.final_equity_median) + ",\"mean\":" +
-          number(summary.final_equity_mean) + ",\"p5\":" +
-          number(summary.final_equity_p5) + ",\"p25\":" +
-          number(summary.final_equity_p25) + ",\"p75\":" +
-          number(summary.final_equity_p75) + ",\"p95\":" +
-          number(summary.final_equity_p95) +
-          "},\"maximumDrawdownPercent\":{\"median\":" +
-          number(summary.maximum_drawdown_percent_median) + ",\"p95\":" +
-          number(summary.maximum_drawdown_percent_p95) + ",\"worst\":" +
-          number(summary.maximum_drawdown_percent_worst) +
-          "},\"maximumDrawdownAmount\":{\"median\":" +
-          number(summary.maximum_drawdown_amount_median) + ",\"p95\":" +
-          number(summary.maximum_drawdown_amount_p95) + ",\"worst\":" +
-          number(summary.maximum_drawdown_amount_worst) +
-          "},\"probabilityOfLoss\":" + number(summary.probability_of_loss) +
+  // Struktur tetap identik: probabilityOfLoss & probabilityOfDrawdown
+  // adalah sibling dari finalEquity/maximumDrawdown*, BUKAN dibungkus.
+  json += "],\"metrics\":{\"finalEquity\":" + final_equity_metrics +
+          ",\"maximumDrawdownPercent\":" + drawdown_percent_metrics +
+          ",\"maximumDrawdownAmount\":" + drawdown_amount_metrics +
+          ",\"probabilityOfLoss\":" + number(summary.probability_of_loss) +
           ",\"probabilityOfDrawdown\":" +
           number(summary.probability_of_drawdown) +
           "},\"finalEquityHistogram\":[";
@@ -630,13 +666,18 @@ std::string persisted_monte_carlo(const iguana::jvalue &input,
   return json;
 }
 
+// ════════════════════════════════════════════════════════════════════════════
+// Operation: performance_metrics
+// ════════════════════════════════════════════════════════════════════════════
+
 std::string performance_metrics(const iguana::jvalue &input) {
   const auto initial_capital =
       number_value(required(input, "initial_capital"), "initial_capital");
   const auto &trades = required(input, "trades");
   const auto &movements = required(input, "movements");
   if (!trades.is_array() || !movements.is_array()) {
-    throw std::invalid_argument("Performance metrics trades and movements must be arrays.");
+    throw std::invalid_argument(
+        "Performance metrics trades and movements must be arrays.");
   }
   const auto &trade_values = std::get<iguana::jarray>(trades);
   const auto &movement_values = std::get<iguana::jarray>(movements);
@@ -644,7 +685,8 @@ std::string performance_metrics(const iguana::jvalue &input) {
   native_trades.reserve(trade_values.size());
   for (const auto &trade : trade_values) {
     NkbEvaluationMetricsTrade value{};
-    value.profit_loss = number_value(required(trade, "profit_loss"), "profit_loss");
+    value.profit_loss =
+        number_value(required(trade, "profit_loss"), "profit_loss");
     value.has_profit_loss =
         bool_value(required(trade, "has_profit_loss"), "has_profit_loss") ? 1 : 0;
     value.is_closed =
@@ -700,6 +742,10 @@ std::string performance_metrics(const iguana::jvalue &input) {
          number(output.median_drawdown_percent) + "}";
 }
 
+// ════════════════════════════════════════════════════════════════════════════
+// Operation: monte_carlo  (in-memory)
+// ════════════════════════════════════════════════════════════════════════════
+
 std::string monte_carlo(const iguana::jvalue &input) {
   const auto &trades = required(input, "trades");
   if (!trades.is_array()) {
@@ -740,7 +786,8 @@ std::string monte_carlo(const iguana::jvalue &input) {
   }
 
   if (simulation_count > std::vector<NkbMonteCarloResult>{}.max_size()) {
-    throw std::length_error("Monte Carlo result count exceeds addressable memory.");
+    throw std::length_error(
+        "Monte Carlo result count exceeds addressable memory.");
   }
   std::vector<NkbMonteCarloResult> results(
       static_cast<std::size_t>(simulation_count));
@@ -785,50 +832,72 @@ std::string monte_carlo(const iguana::jvalue &input) {
   return json + "]}";
 }
 
+// ════════════════════════════════════════════════════════════════════════════
+// Dispatch
+// ════════════════════════════════════════════════════════════════════════════
+
+EvaluationApiResult dispatch_operation(const std::string &operation,
+                                       const iguana::jvalue &input,
+                                       const iguana::jvalue &root) {
+  if (operation == "performance_metrics") {
+    return {NKB_STATUS_OK, "ok", {}, performance_metrics(input)};
+  }
+  if (operation == "monte_carlo") {
+    return {NKB_STATUS_OK, "ok", {}, monte_carlo(input)};
+  }
+  if (operation == "session_evaluation_page") {
+    return {NKB_STATUS_OK, "ok", {}, session_evaluation_page(input)};
+  }
+  if (operation == "session_stress") {
+    return {NKB_STATUS_OK, "ok", {}, session_stress(input)};
+  }
+  if (operation == "session_spread_stress") {
+    return {NKB_STATUS_OK, "ok", {}, session_spread_stress(input)};
+  }
+
+  const Database database(root);
+  if (operation == "evaluation_page") {
+    return {NKB_STATUS_OK, "ok", {}, evaluation_page(input, database)};
+  }
+  if (operation == "persisted_stress") {
+    return {NKB_STATUS_OK, "ok", {}, persisted_stress(input, database)};
+  }
+  if (operation == "persisted_spread_stress") {
+    return {NKB_STATUS_OK, "ok",
+            {}, persisted_spread_stress(input, database)};
+  }
+  if (operation == "persisted_pair_monte_carlo") {
+    return {NKB_STATUS_OK, "ok",
+            {}, persisted_monte_carlo(input, database, false)};
+  }
+  if (operation == "persisted_overall_monte_carlo") {
+    return {NKB_STATUS_OK, "ok",
+            {}, persisted_monte_carlo(input, database, true)};
+  }
+  return {NKB_STATUS_UNSUPPORTED_VALUE, "unsupported_operation",
+          "The native engine does not support evaluation operation: " +
+              operation,
+          {}};
+}
+
 } // namespace
+
+// ════════════════════════════════════════════════════════════════════════════
+// Entry point
+// ════════════════════════════════════════════════════════════════════════════
 
 EvaluationApiResult run_evaluation_api(const iguana::jvalue &root) {
   try {
+    // ── Phase 1: VALIDATE ──
     const auto operation =
         string_value(required(root, "operation"), "operation");
     const auto &input = required(root, "input");
-    if (operation == "performance_metrics") {
-      return {NKB_STATUS_OK, "ok", {}, performance_metrics(input)};
-    }
-    if (operation == "monte_carlo") {
-      return {NKB_STATUS_OK, "ok", {}, monte_carlo(input)};
-    }
-    if (operation == "session_evaluation_page") {
-      return {NKB_STATUS_OK, "ok", {}, session_evaluation_page(input)};
-    }
-    if (operation == "session_stress") {
-      return {NKB_STATUS_OK, "ok", {}, session_stress(input)};
-    }
-    if (operation == "session_spread_stress") {
-      return {NKB_STATUS_OK, "ok", {}, session_spread_stress(input)};
-    }
-    const Database database(root);
-    if (operation == "evaluation_page") {
-      return {NKB_STATUS_OK, "ok", {}, evaluation_page(input, database)};
-    }
-    if (operation == "persisted_stress") {
-      return {NKB_STATUS_OK, "ok", {}, persisted_stress(input, database)};
-    }
-    if (operation == "persisted_spread_stress") {
-      return {NKB_STATUS_OK, "ok", {}, persisted_spread_stress(input, database)};
-    }
-    if (operation == "persisted_pair_monte_carlo") {
-      return {NKB_STATUS_OK, "ok", {}, persisted_monte_carlo(input, database, false)};
-    }
-    if (operation == "persisted_overall_monte_carlo") {
-      return {NKB_STATUS_OK, "ok", {}, persisted_monte_carlo(input, database, true)};
-    }
-    return {NKB_STATUS_UNSUPPORTED_VALUE, "unsupported_operation",
-            "The native engine does not support evaluation operation: " +
-                operation,
-            {}};
+
+    // ── Phase 2: DISPATCH ──
+    return dispatch_operation(operation, input, root);
   } catch (const ApiFailure &exception) {
-    return {exception.status, status_code(exception.status), exception.what(), {}};
+    return {exception.status, status_code(exception.status), exception.what(),
+            {}};
   } catch (const std::bad_alloc &) {
     return {NKB_STATUS_INTERNAL_ERROR, "resource_exhausted",
             "Native evaluation could not allocate the required resources.", {}};

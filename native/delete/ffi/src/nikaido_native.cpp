@@ -33,7 +33,7 @@
 
 extern "C" {
 
-uint32_t nkb_abi_version(void) { return 34; }
+uint32_t nkb_abi_version(void) { return 35; }
 
 void nkb_strategy_state_init(NkbStrategyState *state) {
   if (state == nullptr) {
@@ -77,12 +77,33 @@ nkb_strategy_step(NkbStrategyState *state, int32_t phase, const char *timestamp,
                   double previous_ask_high, const double *previous_closes,
                   uint64_t previous_close_count, double current_capital,
                   double pnl_per_price_unit, NkbStrategyDecision *output) {
+  const NkbStrategyEvent event{
+      phase,
+      timestamp,
+      current_price,
+      current_bid,
+      current_ask,
+      has_previous_candle,
+      previous_low,
+      previous_high,
+      previous_bid_low,
+      previous_ask_high,
+      previous_closes,
+      previous_close_count,
+  };
+  const NkbStrategyContext context{
+      .current_capital = current_capital,
+      .pnl_per_price_unit = pnl_per_price_unit,
+  };
+  return nkb_strategy_step_v2(state, &event, &context, output);
+}
+
+int32_t nkb_strategy_step_v2(NkbStrategyState *state,
+                             const NkbStrategyEvent *event,
+                             const NkbStrategyContext *context,
+                             NkbStrategyDecision *output) {
   try {
-    return loaded_strategy_plugin().evaluate(
-        state, phase, timestamp, current_price, current_bid, current_ask,
-        has_previous_candle, previous_low, previous_high, previous_bid_low,
-        previous_ask_high, previous_closes, previous_close_count,
-        current_capital, pnl_per_price_unit, output);
+    return loaded_strategy_plugin().evaluate(state, event, context, output);
   } catch (const std::exception &error) {
     std::fprintf(stderr, "Native strategy evaluation failed: %s\n",
                  error.what());

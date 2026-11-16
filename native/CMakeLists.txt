@@ -220,6 +220,41 @@ if(BUILD_TESTING)
         COMMAND nikaido_backtest_api_integration_tests
     )
 
+    add_library(
+        nikaido_strategy_context_test_plugin
+        SHARED
+        modules/backtest/tests/strategy_context_test_plugin.cpp
+    )
+    target_compile_features(nikaido_strategy_context_test_plugin PRIVATE cxx_std_23)
+    target_include_directories(nikaido_strategy_context_test_plugin PRIVATE
+        platform/ffi/include
+        platform/strategy/include
+    )
+    nikaido_configure_cpp_target(nikaido_strategy_context_test_plugin)
+
+    add_executable(
+        nikaido_strategy_context_tests
+        modules/backtest/tests/strategy_context_tests.cpp
+    )
+    nikaido_configure_cpp_target(nikaido_strategy_context_tests)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(nikaido_strategy_context_tests PRIVATE -UNDEBUG)
+    endif()
+    target_include_directories(nikaido_strategy_context_tests PRIVATE
+        api/include
+        platform/ffi/include
+    )
+    target_compile_definitions(nikaido_strategy_context_tests PRIVATE
+        NIKAIDO_CONTEXT_TEST_PLUGIN_PATH="$<TARGET_FILE:nikaido_strategy_context_test_plugin>"
+    )
+    target_link_libraries(nikaido_strategy_context_tests
+        PRIVATE nikaido_native nikaido_strategy_context_test_plugin
+    )
+    add_dependencies(nikaido_strategy_context_tests
+        nikaido_strategy_context_test_plugin
+    )
+    add_test(NAME nikaido_strategy_context_tests COMMAND nikaido_strategy_context_tests)
+
     add_executable(
         nikaido_backtest_result_serializer_tests
         modules/backtest/tests/backtest_result_serializer_tests.cpp

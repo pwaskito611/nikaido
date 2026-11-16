@@ -47,21 +47,21 @@ LibraryHandle open_library() {
 #endif
 }
 
-const NkbStrategyPluginApiV1 *entry_point(LibraryHandle handle) {
+const NkbStrategyPluginApiV2 *entry_point(LibraryHandle handle) {
 #if defined(_WIN32)
-  const auto symbol = GetProcAddress(handle, "nkb_strategy_plugin_v1");
+  const auto symbol = GetProcAddress(handle, "nkb_strategy_plugin_v2");
 #else
   dlerror();
-  const auto symbol = dlsym(handle, "nkb_strategy_plugin_v1");
+  const auto symbol = dlsym(handle, "nkb_strategy_plugin_v2");
 #endif
   if (symbol == nullptr) {
     throw std::runtime_error(
-        "The strategy plugin does not export nkb_strategy_plugin_v1.");
+        "The strategy plugin does not export nkb_strategy_plugin_v2.");
   }
-  const auto entry = reinterpret_cast<NkbStrategyPluginEntry>(symbol);
+  const auto entry = reinterpret_cast<NkbStrategyPluginEntryV2>(symbol);
   const auto *api = entry(NKB_STRATEGY_PLUGIN_ABI_VERSION);
   if (api == nullptr || api->abi_version != NKB_STRATEGY_PLUGIN_ABI_VERSION ||
-      api->struct_size < sizeof(NkbStrategyPluginApiV1) ||
+      api->struct_size < sizeof(NkbStrategyPluginApiV2) ||
       api->identifier == nullptr || api->version == nullptr ||
       api->initialize_state == nullptr || api->load_state == nullptr ||
       api->evaluate == nullptr) {
@@ -73,7 +73,7 @@ const NkbStrategyPluginApiV1 *entry_point(LibraryHandle handle) {
 
 } // namespace
 
-const NkbStrategyPluginApiV1 &loaded_strategy_plugin() {
+const NkbStrategyPluginApiV2 &loaded_strategy_plugin() {
   static const auto *api = [] {
     static const auto library = open_library();
     return entry_point(library);

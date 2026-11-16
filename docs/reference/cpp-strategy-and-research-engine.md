@@ -35,7 +35,9 @@ The C++ strategy entry receives:
 
 - `StrategyMarketEvent`: phase, timestamp, current price/quotes, the prior
   candle observation, and completed closes used for warm-up.
-- `StrategyExecutionContext`: current capital and P&L per price unit.
+- `StrategyExecutionContext`: current capital, P&L per price unit, the active
+  primary-pair order/position, completed related-pair candles, and point-in-time
+  Fundamental, cash-flow, and News arrays.
 - Optional `StrategyState`: the strategy's state from the previous event.
 
 It returns a `StrategyDecision` and updated state, or a `StrategyError`. The

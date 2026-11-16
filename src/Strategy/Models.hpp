@@ -2,9 +2,11 @@
 #define NIKAIDO_STRATEGY_MODELS_HPP
 
 #include "Enums.hpp"
+#include "nikaido_native.h"
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -24,12 +26,24 @@ struct StrategyMarketEvent {
   double current_bid;
   double current_ask;
   std::optional<PreviousCandle> previous_candle;
-  std::vector<double> previous_closes;
+  std::span<const double> previous_closes;
 };
+
+using StrategyRelatedCandle = NkbBacktestInputCandle;
+using StrategyRelatedPair = NkbStrategyRelatedPair;
+using StrategyActiveOrder = NkbStrategyActiveOrder;
+using StrategyFundamentalObservation = NkbStrategyFundamentalObservation;
+using StrategyCashFlow = NkbStrategyCashFlow;
+using StrategyNewsItem = NkbStrategyNewsItem;
 
 struct StrategyExecutionContext {
   double current_capital;
   double pnl_per_price_unit;
+  std::optional<StrategyActiveOrder> active_order;
+  std::span<const NkbStrategyRelatedPair> related_pairs;
+  std::span<const NkbStrategyFundamentalObservation> fundamental_observations;
+  std::span<const NkbStrategyCashFlow> cash_flows;
+  std::span<const NkbStrategyNewsItem> news_items;
 };
 
 struct StrategyState {

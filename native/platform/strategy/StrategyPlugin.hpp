@@ -3,6 +3,6 @@
 
 #include "nikaido_strategy_plugin.h"
 
-const NkbStrategyPluginApiV1 &loaded_strategy_plugin();
+const NkbStrategyPluginApiV2 &loaded_strategy_plugin();
 
 #endif

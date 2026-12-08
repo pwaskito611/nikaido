@@ -110,9 +110,7 @@ assumptions and data price side for every research comparison.
 
 ## Verification and related documentation
 
-Native cost formulas and timing are exercised in
-[`backtest_execution_tests.cpp`](../../native/modules/backtest/tests/backtest_execution_tests.cpp)
-and
-[`backtest_api_integration_tests.cpp`](../../native/modules/backtest/tests/backtest_api_integration_tests.cpp).
+Rust slippage calculations are covered in
+[`calculate_dynamic_slippage_test.rs`](../../native/modules/backtest/backtest/tests/unit/process/calculate_dynamic_slippage_test.rs).
 Related: [fees and execution](../user-guide/fees-and-execution.md),
 [shared capital](shared-capital.md), and [backtest engine](backtest-engine.md).

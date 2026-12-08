@@ -13,7 +13,7 @@ For PHP, frontend, database-driver, and environment setup requirements, see
 
 | Command | Arguments and options | Effect |
 |---|---|---|
-| `php artisan nikaido:setup` | None | Creates `.env` and the configured SQLite database file when missing, generates an application key if needed, builds and validates the required C++23 native engine with Clang 23 or newer, then applies migrations with `--force`. Requires CMake. The compiler command can be overridden with `NIKAIDO_CXX_COMPILER`. |
+| `php artisan nikaido:setup` | None | Creates `.env` and the configured SQLite database file when missing, generates an application key if needed, tests and builds the Rust control plane and native services, then applies migrations with `--force`. Requires Rust/Cargo. |
 | `php artisan nikaido:start` | `--host=127.0.0.1`, `--port=8000` | Starts Laravel's development server and a supervised queue worker. |
 | `php artisan nikaido:stop` | None | Stops this project's queue workers and managed server, then clears pending jobs from the configured queue connection. |
 
@@ -60,8 +60,14 @@ backtests require a queue connection other than `sync`; see
 | `php artisan key:generate` | Generates the Laravel application key in the environment file. The Composer setup script invokes it. |
 | `php artisan nikaido:start --host=127.0.0.1 --port=8080` | Example of overriding the managed server's default host and port. |
 
-Native work runs in a separate `nikaido-engine` process; PHP-FPM and other
-web SAPIs do not need FFI or preload configuration.
+Backtest and evaluation requests run through the Rust control plane and their
+respective service processes. Laravel invokes these services through the
+versioned JSON CLI contract; it does not load a native shared library or
+require PHP FFI/preload configuration. Failed service responses are appended
+as JSON lines to the git-ignored `logs/native_error.log`; service stdout and
+stderr are still forwarded to Laravel.
+Persisted stress-evaluation validation errors include the failing JSON field
+path in the message without logging the field's value.
 
 The two development entry points use different queue commands: `composer run
 dev` uses `queue:listen`, while `nikaido:start` uses `queue:work`. Both start a

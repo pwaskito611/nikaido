@@ -28,7 +28,6 @@ return new class extends Migration
             $table->unsignedBigInteger('pair_id');
             $table->string('pair_name', 32);
             $table->string('status', 32)->index();
-            $table->json('result')->nullable();
             $table->text('failure_message')->nullable();
             $table->timestamp('started_at')->nullable();
             $table->timestamp('completed_at')->nullable();

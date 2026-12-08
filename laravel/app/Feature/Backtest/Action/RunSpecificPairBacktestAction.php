@@ -42,7 +42,8 @@ class RunSpecificPairBacktestAction
         if (! is_array($response['result']['results'] ?? null)) {
             throw new UnexpectedValueException('The native engine returned a result without its decision list.');
         }
-        if ($response['result']['results'] === []) {
+        if (! is_numeric($response['result']['evaluated_candle_count'] ?? null)
+            || (int) $response['result']['evaluated_candle_count'] < 1) {
             throw ValidationException::withMessages([
                 'from' => 'No candles were found within the selected date range, active hours, and days.',
             ]);

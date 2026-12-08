@@ -68,19 +68,19 @@ It does not include the ordinary analysis metrics listed below.
 
 Workbench single-pair and market-type runs are persisted in the same parent-run
 and pair-run tables. A single-pair run creates one pair-run; a market-type run
-creates one row per eligible pair. Each successful pair-run stores a JSON
-`result` snapshot whose keys are:
-
-`pair`, `timeframe`, `from`, `to`, `initial_capital`, `quantity_unit`,
-`units_per_lot`, `quantity_multiplier`, `ending_capital`, `results`,
-`order_history`, and `execution_config`.
+creates one row per eligible pair. The transient result returned by the backtest
+service has the same keys as the in-memory result above; it is not stored on the
+pair-run row.
 
 The parent run stores its input `configuration`, status/timing, and pair count.
-Each pair-run row stores status,
-timing, an optional JSON `result` snapshot, and an optional failure message.
-The JSON result has the same configured-pair keys above. For shared-capital
-runs, the combined overall result can add pair and portfolio-allocation data;
-see [Shared capital](../features/shared-capital.md) and
+Each pair-run row stores status, timing, and an optional failure message; it has
+no result JSON column. Result rows are stored in the normalized summary, order,
+fill, observation, trade-cost, decision, and cash-flow tables. Evaluation
+services reconstruct temporary result values from those tables when needed.
+JSON remains the CLI and HTTP transport format, not a persisted pair-run result.
+For shared-capital runs, the combined overall result can add pair and
+portfolio-allocation data; see
+[Shared capital](../features/shared-capital.md) and
 [Multi-pair backtesting](../features/multi-pair-backtesting.md).
 
 The Workbench evaluation page analyzes either the session result or persisted

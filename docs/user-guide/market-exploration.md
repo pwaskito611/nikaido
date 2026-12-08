@@ -32,7 +32,7 @@ strategy warm-up where available; warm-up candles are not included in the
 displayed chart or requested-period trade summary.
 
 There is no strategy selector or parameter editor on this page. The strategy
-is the built-in C++23 strategy currently wired to the engine. Its logic and
+is the built-in Rust strategy currently wired to the engine. Its logic and
 fixed parameters are code-configured; see [Strategies](strategies.md) for the
 implementation status and decision contract.
 

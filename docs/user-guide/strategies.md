@@ -1,123 +1,75 @@
 # Strategies
 
-## Workbench and strategy selection
+## Current strategy
 
-The Workbench provides settings for the backtest run, including pair or pair
-group, timeframe, date range, capital, schedule, and execution assumptions.
-Those settings do not edit the strategy's rules. The strategy is C++ code;
-the native engine runs the configured strategy plugin during the backtest.
+The backtest service invokes its built-in Rust strategy directly from the
+runtime. It does not load a shared library and has no strategy C ABI or FFI
+adapter. The Workbench does not provide a strategy selector or a form for
+editing strategy rules.
 
-The current Workbench does not provide a strategy selector or a form for
-editing strategy parameters. The built-in plugin is used by default. A
-compatible plugin can be selected for the native engine with
-`NIKAIDO_STRATEGY_LIBRARY`; this is an environment setting, not a per-run UI
-option. The built-in strategy in [`src/main.cpp`](../../src/main.cpp) is an
-illustrative example to replace or adapt for your own strategy.
+The illustrative strategy is implemented in the root Rust library at
+[`strategy.rs`](../../src/src/strategy.rs) and is called by the backtest
+service for every intrabar event. It uses fast and slow EMAs (20 and 50
+periods) with a 200-candle trend filter.
+It evaluates completed candle closes, carries a qualifying signal to the next
+candle's open, places the stop at the previous candle's opposite extreme,
+requests risk of 1% of current capital, and targets twice the stop distance.
+These are code rules, not user-configurable parameters or trading
+recommendations.
 
-## C++ strategy contract
+## Event and order ownership
 
-The C++ entry point has this shape:
+Each candle is presented as seven ordered intrabar phases: open, low, mid-low,
+midpoint, mid-high, high, and close. The strategy receives the current event,
+prior-candle price observations, and its own explicit strategy state. It does
+not receive future candles. The runtime owns order validation, fills, costs,
+exits, and capital accounting; strategy decisions do not create database
+records or execute orders directly.
 
-```cpp
-std::expected<StrategyExecutionResult, StrategyError>
-main(const StrategyMarketEvent& event,
-     const StrategyExecutionContext& context,
-     std::optional<StrategyState> previous_state);
-```
+For each worker, strategy history is warmed from the configured number of
+preceding candles. The default lookback is `200`; set
+`runtime.warmup_lookback` to change it. Warmup events update indicators but
+cannot open positions.
 
-The event contains the current intrabar phase, timestamp, price and available
-quotes, a previous-candle observation, and completed closes for indicator
-warm-up. Each candle is presented as seven ordered phases:
-`open`, `low`, `mid_low`, `midpoint`, `mid_high`, `high`, and `close`. The
-event stream does not expose future candles.
+## Parallel processing
 
-The execution context is a read-only snapshot for the current event. It
-contains `current_capital`, `pnl_per_price_unit`, the active order/position
-when one exists, the latest completed candle for each configured related pair,
-and point-in-time arrays of eligible Fundamental observations, cash-flow
-events, and News items. These extra datasets inform a decision; a strategy
-decision still applies only to the primary pair being simulated. Order and
-position state remain owned by the engine. The optional strategy state is
-returned with each decision and supplied on the next event; use it for
-strategy-owned rolling indicators and pending signals. Return a decision and
-updated state, or an explicit `StrategyError` for invalid input or values.
+Set `runtime.cpu_process_count` in the backtest request to choose the number of
+worker processes. It defaults to `1`, which keeps execution in one process;
+the accepted range is `1` through `64`.
+Values above one split unique candle timestamps into balanced, non-overlapping
+ranges. Each worker warms its strategy state, and may enter positions only
+inside its assigned range.
 
-The built-in example uses fast and slow EMAs (20 and 50 closes) with a 200
-close trend history. It analyzes completed closes, carries a qualifying
-signal to the next candle open, requests risk based on 1% of current capital,
-and sets a 2R target relative to its stop distance. These are example code
-rules, not UI settings or guarantees. Review the current implementation in
-[`Indicators.cpp`](../../src/Strategy/Indicators.cpp) and
-[`RiskSizing.cpp`](../../src/Strategy/RiskSizing.cpp) before relying on these
-details.
+If a worker reaches the end of its range with an open order, it continues
+managing that order through the overall requested end time. New entry signals
+outside the worker's range are ignored, not recorded as rejected entries. The
+parent merges only decisions owned by each range, combines orders and cash
+flows, and synchronizes allocations and realized accounting against one
+starting-capital pool. This is post-simulation synchronization; workers do not
+share a live strategy state or live portfolio during candle iteration.
 
-## Plugin boundary
+On Linux, multi-worker execution requires `NIKAIDO_BACKTEST_CPU_CGROUP` to
+point to a dedicated cgroup v2 `isolated` cpuset partition prepared by the
+system administrator. The service moves itself into that partition before
+loading market data, checks for enough whole exclusive physical cores
+(including SMT siblings), and pins each worker to a different core. It returns
+an error if the reservation is unavailable or already in use. The partition
+must not contain unrelated applications. A request also fails if there are
+not enough candle ranges to start exactly the requested number of workers.
+The service account must be allowed to move its own process into the configured
+cgroup (including common-ancestor permissions) and use the shared lock
+directory; see the
+[backtest engine guide](../features/backtest-engine.md).
 
-The standalone engine loads the strategy plugin through the versioned C ABI
-declared in
-[`nikaido_strategy_plugin.h`](../../native/platform/strategy/include/nikaido_strategy_plugin.h).
-The version-2 plugin exports `nkb_strategy_plugin_v2` and provides state
-initialization, state loading, and structured event/context evaluation
-functions. The built-in ABI adapter is in
-[`src/Strategy/ffi.cpp`](../../src/Strategy/ffi.cpp), with its plugin entry in
-[`src/Strategy/plugin.cpp`](../../src/Strategy/plugin.cpp).
+## Rust implementation and checks
 
-Implement strategy calculations and state in C++; keep them independent of
-Laravel, HTTP, and database access. The native runtime calls the plugin within
-one process for the ordered event stream. Laravel starts the native CLI for a
-run; it does not call PHP strategy code once per event.
-
-## Point-in-time context
-
-- **Active order:** the primary pair's order/position state immediately before
-     the current intrabar phase is processed. At the first event that creates an
-     order, the context has no active order; subsequent events see its current
-     entry/exit status and remaining position.
-- **Related pairs:** one latest completed candle per configured related pair.
-     A candle is exposed only after a later candle timestamp confirms that its
-     interval has completed. The current forming candle is never included.
-- **Fundamentals:** observations are exposed only when both the observation
-     period (`datetime`) and `released_at` are no later than the event timestamp.
-     An observation without `released_at` is excluded.
-- **News:** an item is exposed only after both `published_at` and
-     `available_at` are no later than the event timestamp. Impact-window start
-     and end timestamps are provided so the strategy can decide whether an
-     available assessment is active.
-- **Cash flows:** events are exposed only after their announcement and
-     `available_at` timestamps. Their ex-date, record date, payable date, status,
-     amount, and source are context data; accounting application remains the
-     engine's responsibility.
-
-These are informational inputs for the primary pair's decision, not permission
-to place orders on related pairs. All arrays are preloaded by the native
-backtest repository; strategy code under `src/` performs no database queries.
-Missing timestamps are not inferred. Fundamental data has no revision history,
-so preserve point-in-time values and set release timestamps accurately;
-overwriting an old observation can otherwise replace the value a historical
-run would have seen. See [Market data](market-data.md#related-market-pair-data),
-[Backtesting fundamentals](../concepts/backtesting-fundamentals.md), and
-[News](news.md) for storage details.
-
-The engine owns entry validation, order lifecycle, fill timing, quotes,
-partial fills, costs, exits, and capital accounting. A strategy supplies
-decisions; it does not directly create database records or execute orders.
-
-## Build and verification
-
-After changing C++ strategy code or a plugin, rebuild the native engine and
-plugin:
+Run the backtest service checks from its project directory:
 
 ```sh
-php artisan nikaido:build
+cargo fmt -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
 ```
 
-Native strategy and runtime tests can also be run directly:
-
-```sh
-cmake --build native/build-clang23 --parallel 2
-ctest --test-dir native/build-clang23 --output-on-failure
-```
-
-See the [C++ strategy and research engine reference](../reference/cpp-strategy-and-research-engine.md)
-for the application boundary and the [C++ coding standards](../coding-standard-cpp.md)
-for native implementation rules.
+See the [backtest engine guide](../features/backtest-engine.md) for execution,
+capital, and accounting limitations.

@@ -27,12 +27,18 @@ final readonly class ConfiguredPairBacktestInput
         public PartialFillConfig $partialFill,
         public TradeCostConfig $tradeCosts,
         public bool $includeCashFlows = false,
+        public int $cpuProcessCount = 1,
+        public bool $useFundamentals = true,
+        public bool $useRelatedPairs = true,
     ) {
         if ($marketPairId < 1 || $timeframeTypeId < 1) {
             throw new InvalidArgumentException('Configured backtests require positive pair and timeframe IDs.');
         }
         if (! is_finite($initialCapital) || $initialCapital <= 0) {
             throw new InvalidArgumentException('Configured backtests require positive finite initial capital.');
+        }
+        if ($cpuProcessCount < 1 || $cpuProcessCount > 64) {
+            throw new InvalidArgumentException('Configured backtests require a CPU process count from 1 to 64.');
         }
         if ($from > $to) {
             throw new InvalidArgumentException('The configured backtest start must not be after its end.');
@@ -84,6 +90,9 @@ final readonly class ConfiguredPairBacktestInput
      *     decision_mode?: string,
      *     max_gross_leverage?: int|float|string|null,
      *     include_cash_flows?: bool|string,
+     *     cpu_process_count?: int|string,
+     *     use_fundamentals?: bool|string,
+     *     use_related_pairs?: bool|string,
      * } $input
      */
     public static function fromArray(array $input): self
@@ -138,6 +147,9 @@ final readonly class ConfiguredPairBacktestInput
             ),
             tradeCosts: TradeCostConfig::fromArray($input['trade_costs'] ?? []),
             includeCashFlows: filter_var($input['include_cash_flows'] ?? false, FILTER_VALIDATE_BOOLEAN),
+            cpuProcessCount: (int) ($input['cpu_process_count'] ?? 1),
+            useFundamentals: filter_var($input['use_fundamentals'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            useRelatedPairs: filter_var($input['use_related_pairs'] ?? true, FILTER_VALIDATE_BOOLEAN),
         );
     }
 }

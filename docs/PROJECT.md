@@ -3,12 +3,13 @@
 ## 1. About the Project
 
 Nikaido is a strategy research workbench for intraday and swing ideas on CFD
-and spot market data. Its C++23 native engine runs strategy decisions,
-backtests, and evaluation; Laravel provides the workbench UI, run
-configuration, data management, and queue orchestration. The workflow is
-designed to keep users focused on strategy design while bringing configuration
-and evaluation into one place, reducing the cognitive load of juggling
-separate research tools.
+and spot market data. Backtests run in an active Rust CLI service whose
+built-in strategy is owned by the Rust library in root `src/` and called by
+the backtest runtime for each intrabar event. Laravel provides the workbench
+UI, run configuration, data management, and queue orchestration.
+The workflow is designed to keep users focused on strategy design while
+bringing configuration and evaluation into one place, reducing the cognitive
+load of juggling separate research tools.
 
 Nikaido supports research and evaluation, not live order execution, broker
 connectivity, or trading signals. The current backtest requires a CFD contract
@@ -19,9 +20,10 @@ The built-in strategy is an illustrative code example, not a recommended
 trading system. Historical results are not guaranteed to predict future
 performance.
 
-The native research core is implemented in C++23. Laravel remains the
-application foundation; Exact and Gauss are used in Laravel application code
-where their APIs fit the task.
+The backtest runtime is implemented in Rust under `native/`; its strategy
+library is in root `src/`.
+Laravel remains the application foundation; Exact and Gauss are used in
+Laravel application code where their APIs fit the task.
 
 Development prioritizes correctness, maintainability, composability, and architectural simplicity. Abstractions and dependencies are introduced only when they provide tangible benefits for the project's actual needs.
 

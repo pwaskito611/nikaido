@@ -173,9 +173,35 @@ class PrepareBacktestEvaluationPageActionTest extends TestCase
         $this->assertSame('/workbench/tests/create', $page['returnUrl']);
 
         $pageForView = $page;
-        $pageForView['orders'] = [];
+        $pageForView['orders'] = [[
+            'id' => 1,
+            'signal' => 'long',
+            'open_date' => '2026-10-12 09:00:00',
+            'close_date' => null,
+            'entry_price' => 1.25,
+            'entry_price_source' => 'midpoint',
+            'stop_loss' => 1.2,
+            'take_profit' => 1.4,
+            'risk_amount' => 10.0,
+            'capital_at_open' => 1000.0,
+            'requested_risk_amount' => 10.0,
+            'position_size' => 0.01,
+            'requested_position_size' => 0.01,
+            'strategy_quantity' => 0.01,
+            'quantity_unit' => 'lot',
+            'quantity_multiplier' => 100000.0,
+            'remaining_position_size' => 0.01,
+            'remaining_entry_quantity' => 0.0,
+            'profit_loss' => null,
+            'realized_profit_loss' => 0.0,
+            'capital_after_close' => null,
+            'exit_fills' => [],
+            'close_price' => null,
+            'close_reason' => null,
+        ]];
         $this->withViewErrors([])
             ->view('workbench.tests.results', $pageForView)
+            ->assertSee('NEAREST TO SL')
             ->assertSee('Rejected orders')
             ->assertSee('Spread Stress Test')
             ->assertSee('synthetic mode enabled');

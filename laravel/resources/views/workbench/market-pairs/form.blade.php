@@ -46,6 +46,7 @@
             <div><label class="field-label" for="minimum_quantity">Minimum quantity <span>*</span></label><input class="text-input" id="minimum_quantity" name="minimum_quantity" type="number" min="0.00000001" step="0.00000001" value="{{ old('minimum_quantity', $marketPair->minimum_quantity) }}" required></div>
             <div><label class="field-label" for="quantity_step">Quantity step <span>*</span></label><input class="text-input" id="quantity_step" name="quantity_step" type="number" min="0.00000001" step="0.00000001" value="{{ old('quantity_step', $marketPair->quantity_step) }}" required></div>
         </div>
+        <small class="field-hint">Minimum quantity and quantity step use the selected strategy quantity unit (for example, lots). Entry quantity is rounded down to this step before contract-size conversion; quantities below the minimum are rejected.</small>
         <label class="field-label" for="initial_margin_rate">Initial margin (%) <span>*</span></label>
         <input class="text-input" id="initial_margin_rate" name="initial_margin_rate" type="number" min="0.0001" max="100" step="0.0001" value="{{ old('initial_margin_rate', $marketPair->initial_margin_rate) }}" required>
         <small class="field-hint">Required margin is notional × this rate. Entries exceeding available USD capital are rejected. Maintenance margin and automatic liquidation are not modeled.</small>

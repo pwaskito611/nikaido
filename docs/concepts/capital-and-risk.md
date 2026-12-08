@@ -16,7 +16,7 @@ multi-pair mechanics are detailed in
 Each pair simulation begins with the configured positive `initial_capital`.
 For a single pair, that amount is assumed to be in the pair's quote
 denomination; the application does not convert between currencies.
-The current moving-average strategy requests risk equal to 1% of the C++
+The current moving-average strategy requests risk equal to 1% of the Rust
 strategy context's `current_capital`. For a reference entry price
 `E`, stop price `S`, and P&L multiplier `M`, its requested quantity is
 conceptually:

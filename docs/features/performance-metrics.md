@@ -96,34 +96,31 @@ adverse intratrade movement. Historical profitability does not establish
 future profitability or robustness.
 
 For persisted pair-run pages, profit-factor and realized-drawdown aggregation
-run in the native evaluation module. Laravel sends the run and pair-run IDs;
-C++ queries and parses the persisted result JSON. Their implementation is
-[`PerformanceMetrics.cpp`](../../native/modules/evaluation/Process/PerformanceMetrics.cpp),
-called through the standalone native CLI and its internal versioned C API.
-Persisted pair-run Monte Carlo also sends only the IDs and simulation options
-to native code; C++ loads the closed trades, samples them, and computes
-distribution summaries and histograms. Persisted-pair fluctuation and spread
-stress calculations also run in C++; Laravel validates requests and maps the
-native results. Session-only result pages and stress calculations use native
-in-memory C API operations through the same engine, not PHP calculation
-fallbacks. Persisted multi-pair overall evaluation sends the
-run ID and bounded run configuration to native code. C++ reads successful
-pair-run results, applies shared/separate capital synchronization, and returns
-the combined result with overall performance metrics; Laravel no longer loads
-or combines each pair result. Persisted pair and overall result pages now use
-one key-based native operation for the overview, cluster/capital summaries,
-performance metrics, and requested detail page. Pair and overall page
-responses contain bounded detail rows and a capital chart with at most 50
-points; overall pages omit per-candle decisions. Complete persisted histories
-are not returned to Laravel. Overall page loads remove per-candle decisions in
-SQL and reject source JSON above 16 MiB before loading large result blobs. This
-is an input workload guard, not a response-buffer limit. Native code reads and
-combines persisted results and calculates stress scenarios; Laravel maps the
-returned summaries and rows into the presentation.
+run in the Rust evaluation services. Laravel sends run and pair-run IDs; the
+services read normalized result tables and reconstruct temporary result values
+in memory. Pair-run result JSON is not read from or written to the database.
+Persisted pair-run Monte Carlo likewise loads the normalized closed-trade
+values before sampling and computing distribution summaries and histograms.
+Persisted-pair fluctuation and spread-stress calculations use prepared
+temporary values, while session-only pages continue to pass results through
+the native CLI transport.
+
+Persisted multi-pair overall evaluation sends the run ID and bounded run
+configuration to native code. The service reads successful pair runs from
+normalized tables, applies shared/separate capital synchronization, and
+returns the combined result with overall performance metrics; Laravel no
+longer loads or combines persisted pair results. Persisted pair and overall
+result pages use one key-based native operation for the overview,
+cluster/capital summaries, performance metrics, and requested detail page.
+Pair and overall page responses contain bounded detail rows and a capital chart
+with at most 50 points; overall pages omit per-candle decisions. Complete
+persisted histories are not returned to Laravel. Overall loads enforce a
+16 MiB workload limit while reconstructing temporary result values; the limit
+does not apply to a persisted JSON blob because no such blob is stored.
 
 Evaluation page and stress implementations live under
-[`native/modules/evaluation/`](../../native/modules/evaluation/). Native tests
-are registered with CTest; run them with the commands in
+[`native/modules/evaluation/`](../../native/modules/evaluation/). Rust service
+tests run with Cargo; see the commands in
 [Running tests](../getting-started/running-tests.md).
 For user-facing result guidance see
 [Interpreting results](../user-guide/interpreting-results.md).

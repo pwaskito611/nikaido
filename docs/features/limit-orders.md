@@ -81,9 +81,7 @@ but the low reaches `100.0`, the reference is the limit `100.0` (then the
 limit cap is applied). This is a deterministic OHLC rule, not a promise of a
 live fill.
 
-Native tests for order execution and subsequent exits are in
-[`backtest_execution_tests.cpp`](../../native/modules/backtest/tests/backtest_execution_tests.cpp)
-and
-[`backtest_api_integration_tests.cpp`](../../native/modules/backtest/tests/backtest_api_integration_tests.cpp).
+Rust runtime coverage for order execution and exits is in
+[`backtest_runtime_feature_test.rs`](../../native/modules/backtest/backtest/tests/feature/backtest_runtime_feature_test.rs).
 Related: [order types](order-types.md), [market data](market-support.md),
 and [fees and execution](transaction-costs.md).

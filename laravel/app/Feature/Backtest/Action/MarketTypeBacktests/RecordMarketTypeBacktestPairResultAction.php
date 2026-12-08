@@ -22,10 +22,9 @@ class RecordMarketTypeBacktestPairResultAction
                 return;
             }
 
-            $this->runs->updatePairRunResult(
+            $this->runs->updatePairRunStatus(
                 $pairRunId,
                 'failed',
-                null,
                 'Backtest failed. Check application logs for details.',
             );
 

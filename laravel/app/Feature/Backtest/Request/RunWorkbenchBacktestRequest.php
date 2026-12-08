@@ -29,6 +29,18 @@ class RunWorkbenchBacktestRequest extends FormRequest
                 ? $this->input('capital_mode', 'shared')
                 : null,
             'include_cash_flows' => $this->boolean('include_cash_flows'),
+            'cpu_process_count' => $this->input(
+                'cpu_process_count',
+                config('backtest.cpu_process_count', 1),
+            ),
+            'use_fundamentals' => $this->boolean(
+                'use_fundamentals',
+                filter_var(config('backtest.use_fundamentals', false), FILTER_VALIDATE_BOOLEAN),
+            ),
+            'use_related_pairs' => $this->boolean(
+                'use_related_pairs',
+                filter_var(config('backtest.use_related_pairs', false), FILTER_VALIDATE_BOOLEAN),
+            ),
             'from' => $from,
             'to' => $to,
             'active_from' => $this->boolean('full_day') ? false : $this->input('active_from'),
@@ -120,6 +132,9 @@ class RunWorkbenchBacktestRequest extends FormRequest
             'trade_costs' => ['sometimes', 'array'],
             'trade_costs.enabled' => ['sometimes', 'boolean'],
             'include_cash_flows' => ['required', 'boolean'],
+            'cpu_process_count' => ['required', 'integer', 'between:1,64'],
+            'use_fundamentals' => ['required', 'boolean'],
+            'use_related_pairs' => ['required', 'boolean'],
             ...$this->tradeCostRules(),
         ];
     }

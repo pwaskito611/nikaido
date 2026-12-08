@@ -57,6 +57,35 @@ corresponding service is used.
 | `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | `hello@example.com`, app name | Sender values used if mail is configured. |
 | `VITE_APP_NAME` | Derived from `APP_NAME` | Frontend build value; it is not backtest configuration. |
 
+`NIKAIDO_CONTROL_PLANE`, `NIKAIDO_BACKTEST_SERVICE`,
+`NIKAIDO_MONTE_CARLO_SERVICE`,
+`NIKAIDO_EVALUATION_SERVICE`, `NIKAIDO_PERFORMANCE_METRICS_SERVICE`,
+`NIKAIDO_PERSISTED_PAIR_METRICS_SERVICE`,
+`NIKAIDO_PERSISTED_SPREAD_STRESS_SERVICE`,
+`NIKAIDO_PERSISTED_STRESS_METRICS_SERVICE`,
+`NIKAIDO_PERSISTED_OVERALL_EVALUATION_SERVICE`,
+`NIKAIDO_PERSISTED_EVALUATION_PAGE_SERVICE`, and
+`NIKAIDO_PERSISTED_EVALUATION_RESULTS_SERVICE`
+optionally override the Rust CLI router, database-backtest service,
+session-evaluation-page service, Monte Carlo service, performance-metrics
+service, persisted pair metrics, persisted spread-stress, persisted
+stress-metrics, and persisted overall-evaluation, persisted-evaluation-page,
+and persisted-evaluation-results service paths. The persisted stress-metrics
+service also handles session fluctuation-stress calculations. Their defaults
+are release binaries under `native/`.
+`php artisan nikaido:build` tests and builds these Rust projects, then installs
+their release binaries at the configured paths. Backtest, Monte Carlo, session
+evaluation pages, performance metrics, persisted pair metrics, persisted
+spread-stress, persisted stress-metrics, persisted overall evaluation,
+persisted evaluation pages, and persisted evaluation results all use the
+control plane. The page and in-memory analysis services do not require
+database credentials.
+The backtest, persisted pair-metrics, persisted pair Monte Carlo, persisted
+overall-evaluation, persisted evaluation-page, and persisted evaluation-results
+services use Laravel's configured MySQL connection; SQLite is not supported.
+Persisted spread-stress and fluctuation-stress services receive prepared JSON
+and do not query the database.
+
 The template also exposes optional Memcached, Redis, AWS, and other Laravel
 integration variables (`MEMCACHED_HOST`, `REDIS_CLIENT`, `REDIS_HOST`,
 `REDIS_PASSWORD`, `REDIS_PORT`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
@@ -112,6 +141,28 @@ database prerequisites are covered in [Installation](installation.md).
 Backtest settings are submitted per run through
 `/workbench/tests/create`; they are not global `.env` settings.
 
+Persisted pair-result pages load the requested successful pair run through the
+standalone [`persisted-evaluation-page`](../../native/modules/evaluation/persisted-evaluation-page/README.md)
+service and apply pagination in Rust. This path requires MySQL and preserves
+the pair's decision history.
+Persisted evaluation-results requests load either one successful pair run or
+all successful pair runs for a backtest without applying the page's pagination
+or the overall-page size limit. The result data and decision arrays are
+returned as a versioned JSON response through the
+[`persisted-evaluation-results`](../../native/modules/evaluation/persisted-evaluation-results/README.md)
+service.
+Persisted overall-result pages combine successful pair results through the
+standalone [`persisted-overall-evaluation`](../../native/modules/evaluation/persisted-overall-evaluation/README.md)
+service, then use the Rust session-evaluation-page service to paginate the
+combined result. This path requires MySQL and preserves the full combined
+result for optional persisted analyses.
+
+Laravel invokes the configured control plane with
+`backtest --key <key> --config <file>`. The control plane forwards those
+arguments and the process streams to the configured backtest service; it does
+not inspect the private request configuration. Backtest and evaluation
+operations run through their dedicated Rust services.
+
 - **Test scope:** **Single pair** or **Multi pair** across one category or all
   eligible pairs. Both Workbench choices queue pair jobs, so keep the queue
   worker running. Multi-pair runs may use shared or separate starting capital;
@@ -127,26 +178,32 @@ Backtest settings are submitted per run through
   minimum quantity, quantity step, and initial margin rate. Pair price data and
   monetary values must already be normalized to USD; Nikaido does not convert
   currencies.
-- **Strategy:** the built-in C++ plugin is used by default. The Workbench does
-  not offer a strategy selector or strategy-parameter form; an alternative
-  ABI-compatible plugin can be configured for the native engine through
-  `NIKAIDO_STRATEGY_LIBRARY`. The illustrative example uses 20- and 50-period
+- **Strategy:** the built-in Rust strategy runs directly. The Workbench does
+  not offer a strategy selector or strategy-parameter form.
+  The built-in Rust strategy uses 20- and 50-period
   EMAs with a 200-period trend average, requests risk of 1% of current capital
   per entry, and targets twice the entry-to-stop distance. These are code
   rules, not UI settings.
-- **Execution assumptions:** fixed slippage and partial fills are optional
-  and default off. Partial fills can use the backward-compatible fixed ratio
-  or a per-candle traded-volume participation cap. Volume mode requires
-  explicitly typed traded volume; missing volume provides no capacity and
-  tick volume is not substituted. The unfilled remainder can be kept or
-  cancelled. This does not model an order book or market impact.
-- **Costs:** commission and overnight financing are the primary configurable
-  costs; exchange, clearing, regulatory, and
-  transaction-tax charges can be configured per order, as a percentage of
-  transaction value, or per quantity under advanced settings. Overnight
-  financing uses a daily notional percentage; it cannot be enabled together
-  with the legacy short-borrow fee. No broker, tax, or market schedule is
-  inferred; disabled or unconfigured costs are omitted.
+- **Parallel workers:** the Rust request accepts `runtime.cpu_process_count`
+  (default `1`) and `runtime.warmup_lookback` (default `200`). A process count
+  above one divides unique candle timestamps into ranges and synchronizes
+  worker order risk and P&L before returning one result. Multi-worker runs
+  require Linux, a dedicated cgroup v2 `isolated` cpuset partition configured
+  through `NIKAIDO_BACKTEST_CPU_CGROUP`, and a private shared lock directory
+  configured through `NIKAIDO_BACKTEST_CPU_LOCK_DIR`. The service reserves
+  enough whole physical cores and pins one worker to each; it fails if the
+  reservation or candle ranges are insufficient.
+- **Execution assumptions:** the Rust runtime supports fixed-ratio and
+  traded-volume partial fills, with the configured policy for unfilled orders.
+  It also supports fixed, dynamic, and seeded-random slippage. Volume-based
+  fills require candle volume explicitly marked as traded volume; tick volume
+  does not provide fill capacity.
+- **Costs and cash flows:** configured transaction costs and holding costs are
+  applied during fills, and eligible dividend cash flows adjust capital for
+  open positions. Cash-flow records follow their configured visibility dates.
+- **Strategy execution:** the Rust runtime invokes the built-in strategy
+  directly for each ordered intrabar event; there is no plugin ABI or FFI
+  boundary.
 
 Single-pair and multi-pair Workbench runs both create persisted run and
 pair-run records for later review. Stress and Monte Carlo analysis are

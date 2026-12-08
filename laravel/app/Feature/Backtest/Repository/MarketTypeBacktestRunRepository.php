@@ -8,7 +8,6 @@ use App\Feature\Backtest\Model\MarketTypeBacktestPairRun;
 use App\Feature\Backtest\Model\MarketTypeBacktestRun;
 use DateTimeInterface;
 use Exact\Collection\LazySeq;
-use Exact\Collection\Vec;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 
@@ -96,20 +95,15 @@ class MarketTypeBacktestRunRepository
             ->findOrFail($runId);
     }
 
-    /**
-     * @param  array<string, mixed>|null  $result
-     */
-    public function updatePairRunResult(
+    public function updatePairRunStatus(
         int $pairRunId,
         string $status,
-        ?array $result,
         ?string $failureMessage,
     ): void {
         MarketTypeBacktestPairRun::query()
             ->whereKey($pairRunId)
             ->update([
                 'status' => $status,
-                'result' => $result,
                 'failure_message' => $failureMessage,
                 'completed_at' => now(),
                 'updated_at' => now(),
@@ -186,19 +180,5 @@ class MarketTypeBacktestRunRepository
         return MarketTypeBacktestPairRun::query()
             ->where('run_id', $runId)
             ->findOrFail($pairRunId);
-    }
-
-    /**
-     * @return Vec<MarketTypeBacktestPairRun>
-     */
-    public function successfulPairRuns(int $runId): Vec
-    {
-        return Vec::fromArray(MarketTypeBacktestPairRun::query()
-            ->where('run_id', $runId)
-            ->where('status', 'succeeded')
-            ->forceIndex('market_type_backtest_pair_run_run_id_id_index')
-            ->orderBy('id')
-            ->get()
-            ->all());
     }
 }

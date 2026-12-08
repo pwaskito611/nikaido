@@ -64,8 +64,8 @@ class PrepareBacktestEvaluationPageAction
     }
 
     /**
-     * The native page operation owns persisted-history scans and returns
-     * bounded raw records; PHP only adapts those records for presentation.
+     * The native page operation returns bounded raw records; PHP only adapts
+     * those records for presentation.
      *
      * @param  array<string, mixed>  $page
      * @return array<string, mixed>
@@ -81,12 +81,15 @@ class PrepareBacktestEvaluationPageAction
         ?array $persistedSource,
         ?array $providedOptionalAnalyses = null,
     ): array {
+        $persistedEvaluationResult = $page['persisted_analysis_result'] ?? $page['result'];
+        unset($page['persisted_analysis_result']);
         $optionalAnalyses = $providedOptionalAnalyses
             ?? ($persistedSource === null
                 ? ['stressTest' => null, 'spreadStressTest' => null, 'monteCarlo' => null]
                 : $this->analyze->executePersistedOptionalAnalyses(
                     $request->toAnalysisOptions(),
                     $persistedSource,
+                    $persistedEvaluationResult,
                 ));
         $result = $page['result'];
         $rawOrders = $page['orders']['data'];

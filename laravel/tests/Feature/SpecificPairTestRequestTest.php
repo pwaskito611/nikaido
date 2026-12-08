@@ -27,6 +27,9 @@ class SpecificPairTestRequestTest extends TestCase
                 fn (SpecificPairTestConfig $config): bool => $config->marketPairId === $pair->id
                     && $config->timeframeTypeId === $timeframe->id
                     && $config->includeCashFlows
+                    && $config->cpuProcessCount === 2
+                    && ! $config->useFundamentals
+                    && $config->useRelatedPairs
                     && $config->slippage->mode->value === 'dynamic'
                     && $config->partialFill->mode->value === 'volume',
             ))
@@ -43,6 +46,9 @@ class SpecificPairTestRequestTest extends TestCase
             'active_from' => false,
             'active_until' => false,
             'include_cash_flows' => true,
+            'cpu_process_count' => 2,
+            'use_fundamentals' => false,
+            'use_related_pairs' => true,
             'slippage_enabled' => true,
             'slippage_mode' => 'dynamic',
             'slippage_direction' => 'random',
@@ -96,6 +102,7 @@ class SpecificPairTestRequestTest extends TestCase
             'to' => '2026-10-09 23:59:59',
             'active_from' => '25:00',
             'active_until' => false,
+            'cpu_process_count' => 65,
             'slippage_enabled' => true,
             'slippage_pips' => -1,
             'partial_fill_enabled' => true,
@@ -112,6 +119,7 @@ class SpecificPairTestRequestTest extends TestCase
             ->assertUnprocessable()
             ->assertJsonValidationErrors([
                 'active_from',
+                'cpu_process_count',
                 'slippage_pips',
                 'partial_fill_ratio',
                 'trade_costs.commission.method',

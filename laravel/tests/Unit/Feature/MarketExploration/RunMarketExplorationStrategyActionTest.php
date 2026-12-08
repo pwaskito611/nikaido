@@ -30,7 +30,7 @@ class RunMarketExplorationStrategyActionTest extends TestCase
         $orders = [
             $this->order('long', 1.0, 'filled', 10.0),
             $this->order('short', 1.0, 'filled', -10.0),
-            $this->order('long', 1.0, 'open', 0.0),
+            $this->order('long', 1.0, 'open', 5.0),
             $this->order('short', 0.0, 'open', 0.0),
         ];
         $runBacktest = Mockery::mock(RunSpecificPairBacktestAction::class);
@@ -55,18 +55,22 @@ class RunMarketExplorationStrategyActionTest extends TestCase
         $this->assertSame(['long', 'short', 'long'], array_column($result['trades'], 'signal'));
         $this->assertCount(1, $result['trades'][0]['entry_fills']);
         $this->assertCount(1, $result['trades'][0]['exit_fills']);
-        $this->assertSame([], $result['trades'][2]['exit_fills']);
+        $this->assertCount(1, $result['trades'][2]['exit_fills']);
     }
 
     private function order(string $signal, float $filledQuantity, string $exitStatus, float $profitLoss): array
     {
         return [
             'signal' => $signal,
-            'entry_filled_quantity' => $filledQuantity,
-            'exit_status' => $exitStatus,
+            'position_size' => $filledQuantity,
+            'close_date' => $exitStatus === 'filled' ? '2026-10-10 11:00:00' : null,
             'realized_profit_loss' => $profitLoss,
             'entry_fills' => $filledQuantity > 0 ? [['quantity' => $filledQuantity]] : [],
-            'exit_fills' => $exitStatus === 'filled' ? [['quantity' => $filledQuantity]] : [],
+            'exit_fills' => match ($exitStatus) {
+                'filled' => [['quantity' => $filledQuantity]],
+                'open' => $filledQuantity > 0 ? [['quantity' => $filledQuantity / 2]] : [],
+                default => [],
+            },
         ];
     }
 }

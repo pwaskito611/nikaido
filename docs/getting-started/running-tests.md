@@ -30,8 +30,9 @@ php artisan test --compact
 The command runs both configured suites. A successful exit status and a
 passing PHPUnit summary indicate that the executed tests passed; a partial run
 or a filtered test is not evidence that the full suite passed.
-Run `php artisan nikaido:setup` first on a fresh checkout to compile and validate
-the native library required by backtest computations.
+Run `php artisan nikaido:setup` first on a fresh checkout to build and test the
+Rust CLI services. The backtest service uses its built-in Rust strategy
+directly.
 
 The Composer script is also available:
 
@@ -50,13 +51,17 @@ php artisan test --compact --testsuite=Unit
 php artisan test --compact --testsuite=Feature
 ```
 
-Native strategy, backtest, and evaluation tests use CTest rather than PHPUnit.
-Build and run them from the repository root:
+Rust control-plane and service tests use Cargo:
 
 ```sh
-cmake --build native/build-clang23 --parallel 2
-ctest --test-dir native/build-clang23 --output-on-failure
+cargo test --manifest-path native/control-plane/Cargo.toml --all-targets
+cargo test --manifest-path native/modules/backtest/backtest/Cargo.toml --all-targets
+cargo test --manifest-path native/modules/evaluation/session-evaluation-page/Cargo.toml --all-targets
 ```
+
+The session evaluation page CLI is routed through the Rust control plane.
+Persisted overall evaluation is routed through the same control plane and
+feeds its combined output to the session evaluation page service.
 
 Pass a test file to limit the run, or use PHPUnit's test-name filter:
 
@@ -67,14 +72,18 @@ php artisan test --compact --filter=SpecificPairBacktest
 
 Useful focused tests include:
 
-- `native/modules/backtest/tests/backtest_execution_tests.cpp` for native
-  execution mechanics.
-- `native/modules/backtest/tests/backtest_api_integration_tests.cpp` for
-  event-to-result runtime behavior.
-- `native/modules/evaluation/tests/monte_carlo_tests.cpp` for native Monte
-  Carlo behavior.
+- `native/modules/backtest/backtest/src/process/run_backtest_runtime.rs` and
+  `src/src/strategy.rs` for Rust strategy execution and runtime behavior.
+- `native/modules/backtest/backtest/tests/cli_contract.rs` and
+  `result_serializer_contract.rs` for the CLI and result contracts.
+- `native/modules/evaluation/session-evaluation-page/tests/contract/` for the
+  session page response and CLI contracts.
+- `native/modules/evaluation/monte-carlo/tests/unit/process/monte_carlo_test.rs`
+  for Monte Carlo behavior.
+- `laravel/tests/Feature/BacktestCliRoutingFeatureTest.php` for Laravel's
+  Rust control-plane routing.
 - `laravel/tests/Unit/Platform/Native/NativeEngineTest.php` for Laravel's
-  native CLI contract.
+  native process contracts.
 - `laravel/tests/Unit/Workbench/Domain/MarketTypeBacktests/PortfolioCapitalSynchronizationDomainTest.php`
   for chronological shared-capital allocation.
 - `laravel/tests/Feature/RunSpecificPairBacktestActionFeatureTest.php` for the specific
@@ -83,9 +92,9 @@ Useful focused tests include:
   import behavior.
 
 Use a focused test when changing one behavior, then run the relevant PHPUnit
-test and native CTest target for changes spanning the application/native
-boundary. Run both complete suites for changes affecting shared execution
-paths.
+test and Rust Cargo target for changes spanning the application/backtest
+boundary. Run the full Laravel and Rust suites for changes affecting shared
+execution paths.
 
 ## Interpret failures
 

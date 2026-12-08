@@ -46,9 +46,11 @@ class RunMarketExplorationStrategyAction
             throw new UnexpectedValueException('The native backtest returned an invalid order history.');
         }
         foreach ($orders as $order) {
+            $closeDate = is_array($order) ? ($order['close_date'] ?? null) : null;
             if (! is_array($order)
-                || ! is_numeric($order['entry_filled_quantity'] ?? null)
-                || ! is_string($order['exit_status'] ?? null)
+                || ! is_numeric($order['position_size'] ?? null)
+                || ! array_key_exists('close_date', $order)
+                || ($closeDate !== null && (! is_string($closeDate) || $closeDate === ''))
                 || ! is_numeric($order['realized_profit_loss'] ?? null)
                 || ! is_string($order['signal'] ?? null)
                 || ! is_array($order['entry_fills'] ?? null)
@@ -58,10 +60,10 @@ class RunMarketExplorationStrategyAction
         }
 
         $filledOrders = Query::from($orders)
-            ->filter(static fn (array $order): bool => $order['entry_filled_quantity'] > 0)
+            ->filter(static fn (array $order): bool => $order['position_size'] > 0)
             ->execute();
         $closedOrders = Query::from($filledOrders)
-            ->filter(static fn (array $order): bool => $order['exit_status'] === 'filled')
+            ->filter(static fn (array $order): bool => $order['close_date'] !== null)
             ->execute();
 
         return [

@@ -53,7 +53,10 @@ chronologically; the mean per-pair values are also reported.
 The overall evaluation page omits per-candle strategy decisions to limit
 memory use when combining many pair histories. Its capital, performance, and
 order summaries remain available; open a pair's detail page to inspect its
-complete decision history.
+complete decision history. This does not disable overall spread stress:
+the calculation uses compact per-order spread summaries for new runs and
+aggregates the trades from all successful pair runs while retaining pair
+attribution. See [stress testing](stress-testing.md) for scenario details.
 
 ## Shared and separate capital
 

@@ -1,8 +1,5 @@
 # Coding Standards — PHP 8.2+ with Exact and Gauss
 
-Native C++ code has separate standards in
-[`coding-standard-cpp.md`](./coding-standard-cpp.md).
-
 ## 1. Purpose
 
 These standards apply to all PHP development within the project.
@@ -32,10 +29,11 @@ Core principles:
 ## 2. Feature-Based Architecture
 
 Laravel-facing feature code belongs under `laravel/app/Feature/`; Laravel
-platform adapters belong under `laravel/app/Platform/`. C++ strategy
-algorithms and domain types belong under `src/`; native backtest and evaluation
-modules belong under `native/`. Laravel starts the native CLI through its
-platform adapter and does not marshal a PHP callback for each strategy event.
+platform adapters belong under `laravel/app/Platform/`. The Rust backtest
+runtime belongs under `native/`; the `nikaido-strategy` Rust library in root
+`src/` is called for each event. Laravel invokes the Rust backtest control
+plane through its platform adapter and does not marshal a PHP callback for
+each strategy event.
 Keep Laravel configuration, routes, migrations, public assets, and framework
 runtime under `laravel/`. The root Composer project and environment files are
 shared.
@@ -47,9 +45,9 @@ Example structure:
 ```text
 nikaido/
 ├── src/
-│   └── Strategy/
-│       ├── Enums/
-│       └── Models/
+│   ├── Cargo.toml
+│   ├── src/strategy.rs
+│   └── tests/
 ├── native/
 │   ├── modules/
 │   │   ├── backtest/
@@ -549,28 +547,25 @@ When working with Gauss:
 
 If the documentation is unavailable, use inspectable sources. Do not assume unverified APIs or capabilities exist.
 
-## 9. Native Strategy Boundary
+## 9. Rust Strategy Boundary
 
-PHP standards apply to Laravel application code; strategy implementation and
-backtest/evaluation calculations are native C++23 code. The Workbench
-configures a run and starts the standalone native CLI. It does not execute
-strategy callbacks in PHP or provide a strategy selector.
+PHP standards apply to Laravel application code. The built-in strategy and
+backtest execution run in the Rust CLI service. The Workbench configures a run
+and starts the Rust control plane. It does not execute strategy callbacks in
+PHP or provide a strategy selector.
 
 Rules:
 
-- Strategy implementation and C++ domain types belong under `src/` and
-    `src/Strategy/`. `src/main.cpp` is the illustrative built-in strategy.
-- The standalone engine loads the default or configured compatible plugin
-    through the versioned ABI in `native/platform/strategy/`. The
-    `NIKAIDO_STRATEGY_LIBRARY` environment variable selects a plugin for the
-    engine process; it is not a per-run Workbench setting.
-- Native backtest code supplies ordered intrabar events and context, calls the
-    strategy plugin, and owns order simulation, fills, costs, and capital.
+- The Rust strategy is implemented in root `src/` as the `nikaido-strategy`
+  library. The backtest service imports it and calls it for ordered intrabar
+  events. Its adapter is in
+  `native/modules/backtest/backtest/src/process/strategy.rs`.
+- The backtest runtime owns order simulation, fills, costs, and capital.
 - Laravel owns HTTP validation, run configuration, persistence, queue
-    orchestration, and result presentation. Do not add a parallel PHP strategy
-    implementation or simulation fallback.
-- Follow [`coding-standard-cpp.md`](coding-standard-cpp.md) for C++ strategy,
-    ABI, numerical, and native test changes.
+  orchestration, and result presentation. Do not add a parallel PHP strategy
+  implementation or simulation fallback.
+- Follow [`coding-standard-rust.md`](coding-standard-rust.md) for backtest
+  strategy, runtime, and native test changes.
 - Actions orchestrate backtest operations; Process executes the specific tasks they require.
 - Use Exact for internal data when appropriate for the Engine contract and available API.
 - Do not unilaterally change the public Strategy contract merely to use Exact.

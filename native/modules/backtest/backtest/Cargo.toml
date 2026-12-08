@@ -1,0 +1,69 @@
+[package]
+name = "backtest-database"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "backtest-database"
+path = "src/main.rs"
+test = false
+bench = false
+
+[lib]
+name = "run_backtest"
+path = "src/lib.rs"
+
+[[test]]
+name = "calculate_cash_flow_amount"
+path = "tests/unit/process/calculate_cash_flow_amount_test.rs"
+
+[[test]]
+name = "calculate_dynamic_slippage"
+path = "tests/unit/process/calculate_dynamic_slippage_test.rs"
+
+[[test]]
+name = "evaluate_cash_flow_eligibility"
+path = "tests/unit/process/evaluate_cash_flow_eligibility_test.rs"
+
+[[test]]
+name = "cli_contract"
+path = "tests/contract/cli_contract.rs"
+
+[[test]]
+name = "config_contract"
+path = "tests/contract/config_contract.rs"
+
+[[test]]
+name = "result_serializer_contract"
+path = "tests/contract/result_serializer_contract.rs"
+
+[dependencies]
+# Used by `kernel::config_input_parser` to deserialize versioned input.
+serde = { version = "=1", features = ["derive"] }
+serde_json = "=1"
+numerical = { path = "../../../shared/numerical" }
+nikaido-strategy = { path = "../../../../src" }
+sqlx = { version = "=0.8", default-features = false, features = ["runtime-tokio", "any", "mysql"] }
+tokio = { version = "=1", features = ["rt-multi-thread"] }
+chrono = { version = "=0.4", default-features = false, features = ["std"] }
+core_affinity = "=0.8.3"
+fs2 = "=0.4.3"
+
+[dev-dependencies]
+sqlx = { version = "=0.8", default-features = false, features = ["sqlite"] }
+
+[lints.rust]
+unsafe_code = "deny"
+warnings = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+indexing_slicing = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+
+[profile.release]
+overflow-checks = true

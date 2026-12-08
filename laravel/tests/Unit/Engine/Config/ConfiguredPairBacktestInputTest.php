@@ -35,6 +35,9 @@ class ConfiguredPairBacktestInputTest extends TestCase
             'execution_volume_period' => 'candle',
             'unfilled_order_policy' => 'cancel',
             'include_cash_flows' => '1',
+            'cpu_process_count' => '3',
+            'use_fundamentals' => '0',
+            'use_related_pairs' => '1',
         ]);
 
         $this->assertSame(12, $input->marketPairId);
@@ -53,6 +56,9 @@ class ConfiguredPairBacktestInputTest extends TestCase
         $this->assertSame('candle', $input->partialFill->executionVolumePeriod);
         $this->assertSame(UnfilledOrderPolicy::Cancel, $input->partialFill->unfilledOrderPolicy);
         $this->assertTrue($input->includeCashFlows);
+        $this->assertSame(3, $input->cpuProcessCount);
+        $this->assertFalse($input->useFundamentals);
+        $this->assertTrue($input->useRelatedPairs);
     }
 
     public function test_it_applies_execution_defaults_when_optional_configuration_is_absent(): void
@@ -75,6 +81,9 @@ class ConfiguredPairBacktestInputTest extends TestCase
         $this->assertSame(1.0, $input->partialFill->ratio);
         $this->assertSame(UnfilledOrderPolicy::Keep, $input->partialFill->unfilledOrderPolicy);
         $this->assertFalse($input->includeCashFlows);
+        $this->assertSame(1, $input->cpuProcessCount);
+        $this->assertTrue($input->useFundamentals);
+        $this->assertTrue($input->useRelatedPairs);
         $this->assertTrue($input->excludedDays->isEmpty());
     }
 

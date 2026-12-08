@@ -8,6 +8,8 @@ use App\Feature\Backtest\Config\SpecificPairTestConfig;
 use App\Feature\Backtest\Data\BacktestExecutionConfiguration;
 use App\Feature\MarketPairs\Data\InvalidCfdContractSpecification;
 use App\Feature\MarketPairs\Data\NoMarketPriceData;
+use Illuminate\Support\Facades\Log;
+use InvalidArgumentException;
 use RuntimeException;
 use Symfony\Component\Process\Exception\ProcessStartFailedException;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
@@ -23,6 +25,67 @@ class NativeEngine
      */
     public function evaluate(string $operation, array $input): array
     {
+        $rustService = match ($operation) {
+            'monte_carlo', 'persisted_pair_monte_carlo', 'persisted_overall_monte_carlo' => [
+                'monte-carlo',
+                'native.monte_carlo_service',
+                'NIKAIDO_MONTE_CARLO_SERVICE',
+                'Monte Carlo',
+            ],
+            'session_evaluation_page' => [
+                'evaluation',
+                'native.evaluation_service',
+                'NIKAIDO_EVALUATION_SERVICE',
+                'session evaluation',
+            ],
+            'performance_metrics' => [
+                'performance-metrics',
+                'native.performance_metrics_service',
+                'NIKAIDO_PERFORMANCE_METRICS_SERVICE',
+                'performance metrics',
+            ],
+            'persisted_pair_metrics' => [
+                'persisted-pair-metrics',
+                'native.persisted_pair_metrics_service',
+                'NIKAIDO_PERSISTED_PAIR_METRICS_SERVICE',
+                'persisted pair metrics',
+            ],
+            'persisted_spread_stress' => [
+                'persisted-spread-stress',
+                'native.persisted_spread_stress_service',
+                'NIKAIDO_PERSISTED_SPREAD_STRESS_SERVICE',
+                'persisted spread stress',
+            ],
+            'persisted_stress' => [
+                'persisted-stress-metrics',
+                'native.persisted_stress_metrics_service',
+                'NIKAIDO_PERSISTED_STRESS_METRICS_SERVICE',
+                'persisted stress metrics',
+            ],
+            'persisted_overall_evaluation' => [
+                'persisted-overall-evaluation',
+                'native.persisted_overall_evaluation_service',
+                'NIKAIDO_PERSISTED_OVERALL_EVALUATION_SERVICE',
+                'persisted overall evaluation',
+            ],
+            'evaluation_page' => [
+                'persisted-evaluation-page',
+                'native.persisted_evaluation_page_service',
+                'NIKAIDO_PERSISTED_EVALUATION_PAGE_SERVICE',
+                'persisted evaluation page',
+            ],
+            'persisted_evaluation_results' => [
+                'persisted-evaluation-results',
+                'native.persisted_evaluation_results_service',
+                'NIKAIDO_PERSISTED_EVALUATION_RESULTS_SERVICE',
+                'persisted evaluation results',
+            ],
+            default => throw new InvalidArgumentException(
+                "Unsupported Rust evaluation operation: {$operation}.",
+            ),
+        };
+        [$serviceName, $serviceConfig, $serviceEnvironment, $serviceLabel] = $rustService;
+
         $executionKey = 'ev_'.bin2hex(random_bytes(16));
         $configuration = [
             'schema_version' => 1,
@@ -34,8 +97,8 @@ class NativeEngine
             'performance_metrics',
             'monte_carlo',
             'session_evaluation_page',
-            'session_stress',
-            'session_spread_stress',
+            'persisted_spread_stress',
+            'persisted_stress',
         ], true)) {
             $connectionName = config('database.default');
             $connection = config("database.connections.{$connectionName}");
@@ -55,11 +118,16 @@ class NativeEngine
                 'port' => (int) $connection['port'],
             ];
         }
-        $engine = config('native.engine');
-        if (! is_string($engine) || $engine === '' || ! is_executable($engine)) {
-            throw new RuntimeException('The native engine executable is missing or not executable. Run php artisan nikaido:build.');
+        $environment = [];
+        $engine = config('native.control_plane');
+        $service = config($serviceConfig);
+        if (! is_string($engine) || $engine === '' || ! is_executable($engine)
+            || ! is_string($service) || $service === ''
+            || ! is_executable($service)) {
+            throw new RuntimeException("The Rust control plane or {$serviceLabel} service is missing or not executable; run php artisan nikaido:build.");
         }
-
+        $command = [$engine, $serviceName, '--key', $executionKey, '--config'];
+        $environment[$serviceEnvironment] = $service;
         $directory = storage_path('framework/cache/native-engine');
         if (! is_dir($directory) && ! mkdir($directory, 0700, true) && ! is_dir($directory)) {
             throw new RuntimeException('The private native execution-config directory could not be created.');
@@ -76,21 +144,22 @@ class NativeEngine
             }
 
             $process = new Process(
-                [$engine, 'evaluation', '--key', $executionKey, '--config', $path],
+                array_merge($command, [$path]),
                 base_path(),
+                $environment,
             );
             $process->setTimeout(null);
             try {
                 $exitCode = $process->run();
             } catch (ProcessStartFailedException|ProcessTimedOutException $exception) {
-                throw new RuntimeException('The native engine could not complete the evaluation process.', previous: $exception);
+                throw new RuntimeException('The native evaluation process could not complete.', previous: $exception);
             }
 
             $response = json_decode($process->getOutput(), true);
             if (! is_array($response) || ($response['schema_version'] ?? null) !== 1
                 || ($response['execution_key'] ?? null) !== $executionKey) {
                 throw new RuntimeException(
-                    'The native engine returned an invalid evaluation response contract.'
+                    'The evaluation service returned an invalid response contract.'
                     .$this->responseDiagnostic($process, $exitCode),
                 );
             }
@@ -108,7 +177,7 @@ class NativeEngine
                 };
             }
             if (! is_array($response['result'] ?? null)) {
-                throw new RuntimeException('The native engine omitted its evaluation result payload.');
+                throw new RuntimeException('The evaluation service omitted its result payload.');
             }
 
             $result = $response['result'];
@@ -175,10 +244,28 @@ class NativeEngine
             ),
             'runtime' => $runtime,
         ];
-
-        $engine = config('native.engine');
-        if (! is_string($engine) || $engine === '' || ! is_executable($engine)) {
-            throw new RuntimeException('The native engine executable is missing or not executable. Run php artisan nikaido:build.');
+        $connectionName = config('database.default');
+        $connection = config("database.connections.{$connectionName}");
+        if (! is_array($connection) || ($connection['driver'] ?? null) !== 'mysql') {
+            throw new RuntimeException('Native backtests require the configured MySQL connection.');
+        }
+        foreach (['host', 'username', 'password', 'database', 'port'] as $required) {
+            if (! array_key_exists($required, $connection)) {
+                throw new RuntimeException("Resolved database connection is missing {$required}.");
+            }
+        }
+        $configuration['database'] = [
+            'host' => (string) $connection['host'],
+            'username' => (string) $connection['username'],
+            'password' => (string) $connection['password'],
+            'database' => (string) $connection['database'],
+            'port' => (int) $connection['port'],
+        ];
+        $controlPlane = config('native.control_plane');
+        $backtestService = config('native.backtest_service');
+        if (! is_string($controlPlane) || $controlPlane === '' || ! is_executable($controlPlane)
+            || ! is_string($backtestService) || $backtestService === '' || ! is_executable($backtestService)) {
+            throw new RuntimeException('The control plane or backtest service executable is missing or not executable. Run php artisan nikaido:build.');
         }
 
         $directory = storage_path('framework/cache/native-engine');
@@ -197,27 +284,36 @@ class NativeEngine
             }
 
             $process = new Process(
-                [$engine, 'backtest', '--key', $executionKey, '--config', $path],
+                [$controlPlane, 'backtest', '--key', $executionKey, '--config', $path],
                 base_path(),
+                ['NIKAIDO_BACKTEST_SERVICE' => $backtestService],
             );
             $process->setTimeout(300);
             try {
                 $exitCode = $process->run();
             } catch (ProcessStartFailedException|ProcessTimedOutException $exception) {
-                throw new RuntimeException('The native engine could not complete the backtest process.', previous: $exception);
+                throw new RuntimeException('The control plane could not complete the backtest process.', previous: $exception);
             }
 
             $response = json_decode($process->getOutput(), true);
             if (! is_array($response) || ($response['schema_version'] ?? null) !== 1
                 || ($response['execution_key'] ?? null) !== $executionKey) {
                 throw new RuntimeException(
-                    'The native engine returned an invalid response contract.'
+                    'The backtest service returned an invalid response contract.'
                     .$this->responseDiagnostic($process, $exitCode),
                 );
             }
             if ($exitCode !== 0 || ($response['status'] ?? null) !== 'completed') {
                 $code = $response['error']['code'] ?? 'engine_failure';
                 $message = $response['error']['message'] ?? 'Native execution failed.';
+                $diagnostic = trim($process->getErrorOutput());
+                if ($diagnostic !== '') {
+                    Log::error('Native backtest service failure diagnostics.', [
+                        'pair_run_id' => $pairRunId,
+                        'error_code' => $code,
+                        'diagnostic' => substr($diagnostic, 0, 2000),
+                    ]);
+                }
                 if ($code === 'invalid_contract') {
                     throw new InvalidCfdContractSpecification($message);
                 }
@@ -225,7 +321,7 @@ class NativeEngine
                     throw new NoMarketPriceData($message);
                 }
 
-                throw new RuntimeException("Native engine failed ({$code}): {$message}");
+                throw new RuntimeException("Backtest service failed ({$code}): {$message}");
             }
 
             if (! is_array($response['result'] ?? null)) {
@@ -291,6 +387,9 @@ class NativeEngine
                 'components' => $costs,
             ],
             'include_cash_flows' => $execution->includeCashFlows,
+            'cpu_process_count' => $config->cpuProcessCount,
+            'use_fundamentals' => $config->useFundamentals,
+            'use_related_pairs' => $config->useRelatedPairs,
         ];
     }
 

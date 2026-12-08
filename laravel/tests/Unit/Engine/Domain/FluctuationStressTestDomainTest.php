@@ -13,7 +13,7 @@ use UnexpectedValueException;
 
 class FluctuationStressTestDomainTest extends TestCase
 {
-    public function test_persisted_pair_stress_uses_native_metric_aggregation(): void
+    public function test_persisted_stress_uses_native_metric_aggregation(): void
     {
         $baselineValues = array_fill(0, 25, 0.0);
         $baselineValues[0] = 10.0;
@@ -23,14 +23,15 @@ class FluctuationStressTestDomainTest extends TestCase
         $scenarioValues[7] = 1.0;
         $scenarioValues[17] = 100.0;
         $native = $this->createMock(NativeEngine::class);
+        $evaluationResult = [
+            'initial_capital' => 1000.0,
+            'order_history' => [],
+        ];
         $native->expects($this->once())
             ->method('evaluate')
             ->with('persisted_stress', [
-                'run_id' => 27,
-                'pair_run_id' => 39,
+                'result_json' => '{"initial_capital":1000.0,"order_history":[]}',
                 'stress_parameter' => 1.0,
-                'configuration_json' => '[]',
-                'market_type_name' => '',
             ])
             ->willReturn([
                 'baseline' => ['hasProfitFactor' => false, 'values' => $baselineValues],
@@ -38,7 +39,7 @@ class FluctuationStressTestDomainTest extends TestCase
             ]);
 
         $result = (new FluctuationStressTestProcess($native))
-            ->executePersistedPair(27, 39, 1.0)
+            ->executePersistedResult($evaluationResult, 1.0)
             ->toArray();
 
         $this->assertSame(10.0, $result['baseline']['net_profit']);
@@ -49,26 +50,60 @@ class FluctuationStressTestDomainTest extends TestCase
         $this->assertSame([], $result['orders']);
     }
 
-    public function test_overall_persisted_stress_passes_the_run_configuration_to_native(): void
+    public function test_overall_persisted_stress_passes_the_prepared_overall_result_to_native(): void
     {
         $values = array_fill(0, 25, 0.0);
+        $evaluationResult = [
+            'pair' => 'Overall · Forex',
+            'initial_capital' => 1000.0,
+            'order_history' => [],
+        ];
         $native = $this->createMock(NativeEngine::class);
         $native->expects($this->once())
             ->method('evaluate')
-            ->with('persisted_stress', [
-                'run_id' => 27,
-                'pair_run_id' => 0,
-                'stress_parameter' => 1.0,
-                'configuration_json' => '{"capital_mode":"shared"}',
-                'market_type_name' => 'Forex',
-            ])
+            ->with('persisted_stress', $this->callback(
+                static fn (array $input): bool => ($input['stress_parameter'] ?? null) === 1.0
+                    && json_decode($input['result_json'] ?? '', true) === $evaluationResult,
+            ))
             ->willReturn([
                 'baseline' => ['hasProfitFactor' => false, 'values' => $values],
                 'scenario' => ['hasProfitFactor' => false, 'values' => $values],
             ]);
 
         (new FluctuationStressTestProcess($native))
-            ->executePersistedPair(27, 0, 1.0, ['capital_mode' => 'shared'], 'Forex');
+            ->executePersistedResult($evaluationResult, 1.0);
+    }
+
+    public function test_session_stress_uses_rust_metrics_with_the_pair_run_envelope(): void
+    {
+        $values = array_fill(0, 25, 0.0);
+        $sessionResult = [
+            'pair' => 'EUR/USD',
+            'initial_capital' => 1000.0,
+            'order_history' => [],
+        ];
+        $resultJson = json_encode(
+            ['pair_runs' => [['result' => $sessionResult]]],
+            JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION,
+        );
+        $native = $this->createMock(NativeEngine::class);
+        $native->expects($this->once())
+            ->method('evaluate')
+            ->with('persisted_stress', [
+                'result_json' => $resultJson,
+                'stress_parameter' => 1.0,
+            ])
+            ->willReturn([
+                'baseline' => ['hasProfitFactor' => false, 'values' => $values],
+                'scenario' => ['hasProfitFactor' => false, 'values' => $values],
+            ]);
+
+        $result = (new FluctuationStressTestProcess($native))
+            ->executeSessionResult($sessionResult, 1.0)
+            ->toArray();
+
+        $this->assertSame(0.0, $result['baseline']['net_profit']);
+        $this->assertSame(0.0, $result['scenario']['net_profit']);
     }
 
     public function test_x_adds_to_the_winning_trades_baseline_drawdown(): void

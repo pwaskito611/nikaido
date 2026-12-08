@@ -10,7 +10,7 @@ class NikaidoSetupCommand extends Command
 {
     protected $signature = 'nikaido:setup';
 
-    protected $description = 'Prepare the database and build the standalone native engine';
+    protected $description = 'Prepare the database and build the Rust native CLI services';
 
     public function handle(): int
     {
@@ -32,7 +32,7 @@ class NikaidoSetupCommand extends Command
             return self::FAILURE;
         }
 
-        $this->info('Nikaido setup completed. The standalone native engine is ready.');
+        $this->info('Nikaido setup completed. The Rust native CLI services are ready.');
 
         return self::SUCCESS;
     }

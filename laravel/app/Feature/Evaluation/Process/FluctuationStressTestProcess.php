@@ -24,22 +24,14 @@ class FluctuationStressTestProcess
         private readonly ?NativeEngine $native = null,
     ) {}
 
-    public function executePersistedPair(
-        int $runId,
-        int $pairRunId,
-        float $x,
-        ?array $configuration = null,
-        ?string $marketTypeName = null,
-    ): FluctuationStressTestResult {
+    public function executePersistedResult(array $result, float $x): FluctuationStressTestResult
+    {
         $nativeMetrics = ($this->native ?? new NativeEngine)->evaluate('persisted_stress', [
-            'run_id' => $runId,
-            'pair_run_id' => $pairRunId,
-            'stress_parameter' => $x,
-            'configuration_json' => json_encode(
-                $configuration ?? [],
+            'result_json' => json_encode(
+                $result,
                 JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION,
             ),
-            'market_type_name' => $marketTypeName ?? '',
+            'stress_parameter' => $x,
         ]);
 
         return new FluctuationStressTestResult(
@@ -55,20 +47,11 @@ class FluctuationStressTestProcess
      */
     public function executeSessionResult(array $result, float $x): FluctuationStressTestResult
     {
-        $nativeMetrics = ($this->native ?? new NativeEngine)->evaluate('session_stress', [
-            'result_json' => json_encode(
-                $result,
-                JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION,
-            ),
-            'stress_parameter' => $x,
-        ]);
-
-        return new FluctuationStressTestResult(
-            baseline: $this->metricsFromNative($nativeMetrics['baseline']),
-            scenario: $this->metricsFromNative($nativeMetrics['scenario']),
-            orders: Vec::empty(),
-            x: $x,
-        );
+        return $this->executePersistedResult([
+            'pair_runs' => [
+                ['result' => $result],
+            ],
+        ], $x);
     }
 
     public function execute(StressTestInput $input, float $x): FluctuationStressTestResult

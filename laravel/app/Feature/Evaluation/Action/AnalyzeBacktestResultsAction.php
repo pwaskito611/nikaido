@@ -45,20 +45,19 @@ class AnalyzeBacktestResultsAction
         BacktestAnalysisOptions $options,
         ?array $persistedPerformanceMetrics = null,
         ?array $persistedSource = null,
+        ?array $persistedEvaluationResult = null,
     ): BacktestResultsAnalysis {
         $stressTest = $options->stressParameter->map(
-            function (float $parameter) use ($input, $persistedSource): FluctuationStressTestResult {
+            function (float $parameter) use ($input, $persistedSource, $persistedEvaluationResult): FluctuationStressTestResult {
                 if ($persistedSource !== null) {
+                    if ($persistedEvaluationResult === null) {
+                        throw new \LogicException('Persisted stress metrics require the prepared evaluation result.');
+                    }
                     try {
-                        return $this->runStressTest->executePersistedPair(
-                            $persistedSource['runId'],
-                            $persistedSource['pairRunId'],
+                        return $this->runStressTest->executePersistedResult(
+                            $persistedEvaluationResult,
                             $parameter,
-                            $persistedSource['configuration'] ?? null,
-                            $persistedSource['marketTypeName'] ?? null,
                         );
-                    } catch (NoPersistedEvaluationResults $exception) {
-                        throw new NotFoundHttpException('Persisted pair result was not found.', $exception);
                     } catch (InvalidPersistedStressTestInput $exception) {
                         throw ValidationException::withMessages(['stress_parameter' => $exception->getMessage()]);
                     }
@@ -80,16 +79,17 @@ class AnalyzeBacktestResultsAction
             ),
         );
         $spreadStressTest = $options->spreadAdditionPips->map(
-            function (float $additionPips) use ($input, $options, $persistedSource): SpreadStressTestResult {
+            function (float $additionPips) use ($input, $options, $persistedSource, $persistedEvaluationResult): SpreadStressTestResult {
                 try {
                     if ($persistedSource !== null) {
+                        if ($persistedEvaluationResult === null) {
+                            throw new \LogicException('Persisted spread stress requires the prepared evaluation result.');
+                        }
+
                         return $this->runSpreadStress->executePersisted(
-                            $persistedSource['runId'],
-                            $persistedSource['pairRunId'],
+                            $persistedEvaluationResult,
                             $additionPips,
                             $options->syntheticSpread,
-                            $persistedSource['configuration'] ?? null,
-                            $persistedSource['marketTypeName'] ?? null,
                         );
                     }
 
@@ -135,8 +135,8 @@ class AnalyzeBacktestResultsAction
     }
 
     /**
-     * Run optional persisted-pair analyses without constructing complete
-     * histories in PHP. The persisted page operation supplies the page data.
+     * The persisted evaluation page supplies the prepared result; native
+     * services own the optional calculations.
      *
      * @param  array{runId: int, pairRunId: int|null, configuration?: array<string, mixed>, marketTypeName?: string}  $persistedSource
      * @return array{stressTest: ?array<string, mixed>, spreadStressTest: ?array<string, mixed>, monteCarlo: ?array<string, mixed>}
@@ -144,22 +144,17 @@ class AnalyzeBacktestResultsAction
     public function executePersistedOptionalAnalyses(
         BacktestAnalysisOptions $options,
         array $persistedSource,
+        array $evaluationResult,
     ): array {
         $pairRunId = $persistedSource['pairRunId'];
-        $nativePairRunId = $pairRunId ?? 0;
 
         $stressTest = $options->stressParameter->map(
-            function (float $parameter) use ($persistedSource, $nativePairRunId): FluctuationStressTestResult {
+            function (float $parameter) use ($evaluationResult): FluctuationStressTestResult {
                 try {
-                    return $this->runStressTest->executePersistedPair(
-                        $persistedSource['runId'],
-                        $nativePairRunId,
+                    return $this->runStressTest->executePersistedResult(
+                        $evaluationResult,
                         $parameter,
-                        $persistedSource['configuration'] ?? null,
-                        $persistedSource['marketTypeName'] ?? null,
                     );
-                } catch (NoPersistedEvaluationResults $exception) {
-                    throw new NotFoundHttpException('Persisted pair result was not found.', $exception);
                 } catch (InvalidPersistedStressTestInput $exception) {
                     throw ValidationException::withMessages(['stress_parameter' => $exception->getMessage()]);
                 }
@@ -196,15 +191,12 @@ class AnalyzeBacktestResultsAction
             },
         );
         $spreadStressTest = $options->spreadAdditionPips->map(
-            function (float $additionPips) use ($options, $persistedSource, $pairRunId): SpreadStressTestResult {
+            function (float $additionPips) use ($options, $evaluationResult): SpreadStressTestResult {
                 try {
                     return $this->runSpreadStress->executePersisted(
-                        $persistedSource['runId'],
-                        $pairRunId,
+                        $evaluationResult,
                         $additionPips,
                         $options->syntheticSpread,
-                        $persistedSource['configuration'] ?? null,
-                        $persistedSource['marketTypeName'] ?? null,
                     );
                 } catch (NoPersistedEvaluationResults $exception) {
                     throw new NotFoundHttpException('Persisted pair result was not found.', $exception);

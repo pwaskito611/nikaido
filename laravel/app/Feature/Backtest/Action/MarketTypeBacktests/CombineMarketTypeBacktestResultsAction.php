@@ -148,6 +148,11 @@ class CombineMarketTypeBacktestResultsAction
             'from' => $run->configuration['from'],
             'to' => $run->configuration['to'],
             'initial_capital' => $initialCapital,
+            'evaluated_candle_count' => Query::from($pairRuns)->sum(
+                static fn (MarketTypeBacktestPairRun $pairRun): int => (int) (
+                    $pairRun->result['evaluated_candle_count'] ?? 0
+                ),
+            ),
             'capital_mode' => $capitalMode,
             'successful_pair_count' => $pairRuns->count(),
             'average_initial_capital_per_pair' => $averageInitialCapital,

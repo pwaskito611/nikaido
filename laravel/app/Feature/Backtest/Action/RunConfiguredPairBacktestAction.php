@@ -59,6 +59,9 @@ class RunConfiguredPairBacktestAction
             partialFill: $input->partialFill,
             tradeCosts: $input->tradeCosts,
             includeCashFlows: $input->includeCashFlows,
+            cpuProcessCount: $input->cpuProcessCount,
+            useFundamentals: $input->useFundamentals,
+            useRelatedPairs: $input->useRelatedPairs,
         );
 
         return [$pair, $timeframe, $config];

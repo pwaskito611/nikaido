@@ -15,25 +15,34 @@ market dataset.
 ## Prerequisites
 
 - Complete [Installation](installation.md) and start the local application.
-- Use an empty local SQLite database, or back up and switch to a separate
-  disposable development database first. Do not run the sample-data insertion
-  in a database containing research records.
+- Configure Laravel to use a MySQL database; the Rust backtest service does not
+  support SQLite. Set `DB_CONNECTION=mysql` and the connection variables in the
+  root `.env`, create an empty development database, and ensure PHP's
+  `pdo_mysql` extension is installed. Do not run the sample-data insertion in
+  a database containing research records.
+- No separate strategy plugin is needed; the backtest service uses its
+  built-in Rust strategy.
 - Keep the web server and background queue worker available. Both Single pair
   and Multi pair Workbench runs are queued.
 
 ## How the workflow works
 
 The Workbench submits a pair, timeframe, date range, capital, and execution
-settings. Its queued job starts the native C++ engine, which loads ordered
-market candles and up to 200 earlier candles for strategy warm-up. The
-illustrative C++ strategy uses a 20/50 EMA crossover with a 200-period trend
-filter. The engine expands every candle to seven ordered intrabar points,
-calls the strategy plugin with each event and its state, simulates orders, and
-stores the completed result for the run page.
+settings. Its queued job starts the Rust control plane, which forwards the
+request to the backtest service. The service loads ordered market candles and
+up to the configured number of earlier candles (default `200`) for strategy
+warm-up. The built-in Rust strategy uses a 20/50 EMA crossover with a
+200-period trend filter. The runtime expands every candle to seven ordered
+intrabar events, calls the strategy directly, simulates orders, and stores the
+completed result for the run page.
 
-There is no strategy selector in the current UI. Strategy rules are C++ code;
-the UI configures backtest assumptions. A compatible plugin can be selected
-for the native engine through `NIKAIDO_STRATEGY_LIBRARY`.
+There is no strategy selector in the current UI. Strategy rules are Rust
+service code; the UI configures backtest assumptions. The service accepts
+`runtime.cpu_process_count` for subprocess parallelism (default `1`) and
+`runtime.warmup_lookback` for indicator warm-up (default `200`).
+Using more than one process requires an administrator-prepared isolated Linux
+cgroup v2 CPU partition; see [Parallel processing](../features/backtest-engine.md#parallel-processing)
+before increasing the process count.
 
 ## Create deterministic smoke-test data
 
@@ -105,7 +114,8 @@ fallback.
 5. Select **Run all day**. Leave slippage, partial fills, and additional trade
    costs disabled for this baseline.
 6. Submit **Run backtest**. The browser should redirect to the persisted run
-  page; the background worker runs the native backtest.
+  page; the background worker runs the Rust backtest service through the
+  control plane.
 
 The selected range contains 11 daily candles. With flat prices, the moving
 averages do not cross and the trend filter does not generate an entry. Expect

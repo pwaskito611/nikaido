@@ -16,7 +16,6 @@ class MarketTypeBacktestPairRun extends Model
         'pair_id',
         'pair_name',
         'status',
-        'result',
         'failure_message',
         'started_at',
         'completed_at',
@@ -25,7 +24,6 @@ class MarketTypeBacktestPairRun extends Model
     protected function casts(): array
     {
         return [
-            'result' => 'array',
             'started_at' => 'datetime',
             'completed_at' => 'datetime',
         ];

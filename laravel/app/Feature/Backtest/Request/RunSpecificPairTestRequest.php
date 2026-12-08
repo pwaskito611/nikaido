@@ -46,6 +46,9 @@ class RunSpecificPairTestRequest extends FormRequest
             'excluded_days.*' => ['integer', 'between:1,7'],
             'initial_capital' => ['sometimes', 'numeric', 'gt:0'],
             'include_cash_flows' => ['sometimes', 'boolean'],
+            'cpu_process_count' => ['sometimes', 'integer', 'between:1,64'],
+            'use_fundamentals' => ['sometimes', 'boolean'],
+            'use_related_pairs' => ['sometimes', 'boolean'],
             'slippage_enabled' => ['sometimes', 'boolean'],
             'slippage_mode' => ['sometimes', 'in:fixed,dynamic,random'],
             'slippage_direction' => ['sometimes', 'in:adverse_only,random'],
@@ -158,6 +161,15 @@ class RunSpecificPairTestRequest extends FormRequest
             timeframeTypeId: (int) $validated['timeframe_type_id'],
             initialCapital: (float) ($validated['initial_capital'] ?? 10_000),
             includeCashFlows: $this->boolean('include_cash_flows'),
+            cpuProcessCount: (int) ($validated['cpu_process_count'] ?? config('backtest.cpu_process_count', 1)),
+            useFundamentals: filter_var(
+                $validated['use_fundamentals'] ?? config('backtest.use_fundamentals', false),
+                FILTER_VALIDATE_BOOLEAN,
+            ),
+            useRelatedPairs: filter_var(
+                $validated['use_related_pairs'] ?? config('backtest.use_related_pairs', false),
+                FILTER_VALIDATE_BOOLEAN,
+            ),
             slippage: new FixedSlippageConfig(
                 enabled: $this->boolean('slippage_enabled'),
                 pips: (float) ($validated['fixed_slippage'] ?? $validated['slippage_pips'] ?? 0),

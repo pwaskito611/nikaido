@@ -323,6 +323,37 @@
                     @endforeach
                 </div>
             </div>
+            <div class="form-section">
+                <span class="form-section-number">08</span><div class="form-section-body">
+                    <h3>Strategy context and compute</h3>
+                    <p>These options control which extra market data reaches the strategy and how many isolated CPU workers a pair backtest may use.</p>
+                    <div>
+                        <label class="field-label" for="cpu_process_count">CPU workers per pair</label>
+                        <input
+                            class="text-input"
+                            id="cpu_process_count"
+                            name="cpu_process_count"
+                            type="number"
+                            min="1"
+                            max="64"
+                            step="1"
+                            value="{{ old('cpu_process_count', config('backtest.cpu_process_count', 1)) }}"
+                            required
+                        >
+                        <small class="field-hint">Default is 1. Values above 1 run in parallel only on Linux after an isolated cgroup v2 CPU partition and shared lock directory are configured from the Linux CLI (NIKAIDO_BACKTEST_CPU_CGROUP and NIKAIDO_BACKTEST_CPU_LOCK_DIR). If the reservation or requested workers are unavailable, the backtest returns an error; it does not fall back to fewer workers or serial execution. Keep this at 1 unless this setup is complete.</small>
+                    </div>
+                    <label class="check-row">
+                        <input type="hidden" name="use_fundamentals" value="0">
+                        <input type="checkbox" id="use_fundamentals" name="use_fundamentals" value="1" @checked(old('use_fundamentals', config('backtest.use_fundamentals', false)))>
+                        <span><strong>Use fundamental data as strategy context</strong><small>Load point-in-time fundamental observations linked to the primary pair and, when enabled, its related pairs.</small></span>
+                    </label>
+                    <label class="check-row">
+                        <input type="hidden" name="use_related_pairs" value="0">
+                        <input type="checkbox" id="use_related_pairs" name="use_related_pairs" value="1" @checked(old('use_related_pairs', config('backtest.use_related_pairs', false)))>
+                        <span><strong>Use related-pair candles as strategy context</strong><small>Load candles for related pairs configured on the selected market pair. Disabling this also limits related-pair news and fundamentals.</small></span>
+                    </label>
+                </div>
+            </div>
             <div class="form-actions test-submit"><span>Make sure price data is available for the selected pair and date range.</span><button class="button button-primary" type="submit">Run backtest <span>→</span></button></div>
         </form>
     @endif

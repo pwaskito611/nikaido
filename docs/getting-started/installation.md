@@ -7,8 +7,9 @@ assume Linux, the platform required by Nikaido's bundled `nikaido:start` and
 ## Prerequisites
 
 - PHP 8.2 through 8.x (the Composer requirement is `^8.2`) and Composer.
-- CMake and Clang 23 or newer to build the standalone native engine. Laravel
-  invokes native operations through the CLI; PHP FFI is not required.
+- Rust 1.85 or newer with Cargo to build and test the Rust control plane,
+  backtest, and evaluation services. Laravel invokes native operations through
+  the CLI; PHP FFI is not required.
 - PHP PDO with the SQLite PDO driver (`pdo_sqlite`) for the default local
   database. The Composer package requirements also need the usual Laravel PHP
   extensions, including OpenSSL, Fileinfo, tokenizer, XML/DOM, and JSON.
@@ -49,17 +50,18 @@ npm --prefix laravel run build
 ```
 
 The Composer create-project lifecycle initializes `.env`, generates the
-application key, creates the default SQLite database file, builds the native
-library, and runs migrations through `nikaido:setup`.
+application key, creates the default SQLite database file, builds the Rust
+control-plane, backtest, and session evaluation CLIs, and runs migrations
+through `nikaido:setup`.
 If you select another database, configure its connection in `.env` and run
 `php artisan migrate` after project creation. This setup is intended for local
 development, not production.
 
 For a project cloned from the repository rather than created with Composer,
 run `composer run setup` from the project root. It creates the default SQLite
-file when needed, builds and validates the native kernels, and runs migrations.
-You can run `php artisan nikaido:setup` directly to repeat the native build and
-database setup after changing C++ code.
+file when needed, builds the Rust CLI services, and runs migrations. You can
+run `php artisan nikaido:setup` directly to repeat the Rust build and database
+setup.
 
 ## Database preparation
 

@@ -82,10 +82,11 @@ names, methods, and request constraints are indexed in
 ## Candle retrieval for exploration and backtests
 
 Market Exploration obtains filtered candles from `MarketPriceRepository` and
-maps them to chart values. Backtests use the pair repository to identify the selected pair and validate
-that data exists in the requested range. Laravel sends the pair/timeframe
-identifiers and execution options to the native CLI, which loads the candles
-and persists completed results.
+maps them to chart values. Backtests use the pair repository to identify the
+selected pair and validate that data exists in the requested range. Laravel
+sends the pair/timeframe identifiers and execution options to the Rust control
+plane, which forwards the request to the backtest service. The service loads
+the candles and persists completed results.
 
 ```mermaid
 flowchart LR
@@ -94,7 +95,8 @@ flowchart LR
     PairRepo --> Pair["Selected MarketPair"]
     PairRepo --> PriceRows["Check matching MarketPrice rows"]
     PriceRows --> Input["NativeEngine JSON config"]
-    Input --> Process["nikaido-engine CLI"]
+    Input --> Control["Rust control plane"]
+    Control --> Process["Rust backtest service"]
     MPriceRepo --> Chart["Chronological candles for chart"]
 ```
 
@@ -114,8 +116,9 @@ The Workbench `POST /workbench/tests` path validates a
 that the selected pair has candles in the requested interval, creates a
 persisted parent run and exactly one pair-run row, and dispatches the same
 `RunMarketTypeBacktestPairJob` used by market-type runs. The job reloads the
-saved configuration and invokes `RunConfiguredPairBacktestAction`; the native
-backtest loads market data and stores the result JSON on the pair-run row.
+saved configuration and invokes `RunConfiguredPairBacktestAction`; the Rust
+backtest service loads market data and stores result rows in the normalized
+summary, order, fill, observation, decision, trade-cost, and cash-flow tables.
 
 ```mermaid
 sequenceDiagram
@@ -124,7 +127,8 @@ sequenceDiagram
     participant Controller as BacktestController
     participant Initiate as InitiateMarketTypeBacktestAction
     participant Run as RunMarketTypeBacktestPairJob
-    participant Native as Native backtest
+    participant Control as Rust control plane
+    participant Service as Rust backtest service
     participant DB as Backtest run tables
     Browser->>Request: POST /workbench/tests
     Request-->>Controller: Validated input
@@ -133,17 +137,21 @@ sequenceDiagram
     Initiate-->>Controller: Run ID
     Controller-->>Browser: Redirect to persisted run page
     Run->>DB: Load pair-run and saved configuration
-    Run->>Native: Execute database-backed backtest
-    Native->>DB: Load candles and store result JSON
+    Run->>Control: Execute database-backed backtest
+    Control->>Service: Forward command and config
+    Service->>DB: Load candles and persist normalized result rows
 ```
 
-The persisted pair-result and overall evaluation routes use the same records as
-multi-pair runs. The API endpoint
+The persisted pair-result and overall evaluation routes use the same records
+as multi-pair runs. The API endpoint
 `POST /api/engine/specific-pair-test` uses a separate
 `RunSpecificPairTestRequest` and returns the versioned JSON response from the
-standalone native engine. It remains synchronous and does not create a
-Workbench run record. The queued pair job uses the same engine adapter with a
-pair-run ID so native code can persist its result. See [`BacktestController`](../../laravel/app/Feature/Backtest/Controller/BacktestController.php),
+Rust backtest service through the control plane. It remains synchronous and
+does not create a Workbench run record. The queued pair job uses the same
+engine adapter with a pair-run ID so the Rust service can persist normalized
+result rows. Evaluation services rebuild temporary result values from those
+tables when required; pair-run result JSON is not stored.
+See [`BacktestController`](../../laravel/app/Feature/Backtest/Controller/BacktestController.php),
 [`EvaluationController`](../../laravel/app/Feature/Evaluation/Controller/EvaluationController.php),
 and [`RunSpecificPairBacktestAction`](../../laravel/app/Feature/Backtest/Action/RunSpecificPairBacktestAction.php).
 The API payload, legacy session-result shape, persisted run shape, and analysis

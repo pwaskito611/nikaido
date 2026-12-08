@@ -1,7 +1,7 @@
 # Testing architecture
 
-Nikaido uses PHPUnit 11 for Laravel/application behavior and CTest for native
-C++ behavior. The root
+Nikaido uses PHPUnit 11 for Laravel/application behavior and Cargo tests for
+the Rust control plane, backtest, and evaluation services. The root
 configuration is in [`phpunit.xml`](../../phpunit.xml),
 dependencies and the Composer test script are declared in
 [`composer.json`](../../composer.json), and the application test base class is
@@ -21,10 +21,13 @@ names include some legacy groupings such as `Engine`, `Workbench`, and
 `Strategy`. There is no separately configured `Integration` suite or
 `tests/Integration/` directory in the current tree.
 
-Native tests are declared by [`native/CMakeLists.txt`](../../native/CMakeLists.txt)
-and exercise the strategy plugin, C ABI, backtest runtime/repositories, and
-evaluation kernels. They are built with the native C++23 targets and run
-through CTest, independently of PHPUnit.
+The Rust control-plane tests cover service routing, CLI forwarding, and typed
+errors. The Rust persisted overall evaluation service tests cover shared and
+separate capital combination, output ordering, decision omission, and CLI
+contracts. The Rust backtest service tests cover runtime accounting,
+point-in-time strategy context, CLI/config contracts, and result
+serialization. The Rust evaluation service tests cover metrics, stress
+analysis, Monte Carlo behavior, bounded page responses, and CLI contracts.
 
 Tests in both suites can extend `Tests\TestCase`, which extends Laravel's
 `Illuminate\Foundation\Testing\TestCase`. Unit tests for isolated logic may
@@ -85,9 +88,10 @@ The PHPUnit suite names are `Unit` and `Feature`; `phpunit.xml` also provides
 the corresponding test directories. Use the project's normal
 dependency-installation setup first so `vendor/bin` and PHPUnit are available.
 
-Build and run the native suite from the repository root:
+Run the active Rust service suites from the repository root:
 
 ```sh
-cmake --build native/build-clang23 --parallel 2
-ctest --test-dir native/build-clang23 --output-on-failure
+cargo test --manifest-path native/control-plane/Cargo.toml --all-targets
+cargo test --manifest-path native/modules/backtest/backtest/Cargo.toml --all-targets
+cargo test --manifest-path native/modules/evaluation/persisted-overall-evaluation/Cargo.toml --all-targets
 ```

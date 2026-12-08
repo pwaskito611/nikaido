@@ -85,21 +85,12 @@ class MonteCarloSimulationProcess
             $this->persistedMonteCarloInput($runId, $pairRunId, $config),
         );
 
-        return new MonteCarloSimulationResult(
-            config: $config,
-            tradesPerSimulation: $nativeResult['tradesPerSimulation'],
-            metrics: new MonteCarloSimulationMetrics(
-                finalEquity: new MonteCarloEquityMetrics(...$nativeResult['metrics']['finalEquity']),
-                maximumDrawdownPercent: new MonteCarloDrawdownMetrics(...$nativeResult['metrics']['maximumDrawdownPercent']),
-                maximumDrawdownAmount: new MonteCarloDrawdownMetrics(...$nativeResult['metrics']['maximumDrawdownAmount']),
-                probabilityOfLoss: $nativeResult['metrics']['probabilityOfLoss'],
-                probabilityOfDrawdown: $nativeResult['metrics']['probabilityOfDrawdown'],
-            ),
-            finalEquities: Vec::fromArray(array_map(static fn (int|float $value): float => (float) $value, $nativeResult['equities'])),
-            maximumDrawdownsPercent: Vec::fromArray(array_map(static fn (int|float $value): float => (float) $value, $nativeResult['drawdowns'])),
-            maximumDrawdownsAmount: Vec::fromArray(array_map(static fn (int|float $value): float => (float) $value, $nativeResult['drawdownAmounts'])),
-            finalEquityHistogram: $this->histogramBins($nativeResult['finalEquityHistogram']),
-            maximumDrawdownPercentHistogram: $this->histogramBins($nativeResult['maximumDrawdownPercentHistogram']),
+        return $this->resultFromDistributions(
+            $nativeResult['equities'],
+            $nativeResult['drawdowns'],
+            $nativeResult['drawdownAmounts'],
+            $config,
+            $nativeResult['tradesPerSimulation'],
         );
     }
 
@@ -120,36 +111,12 @@ class MonteCarloSimulationProcess
             ],
         );
 
-        return new MonteCarloSimulationResult(
-            config: $config,
-            tradesPerSimulation: $nativeResult['tradesPerSimulation'],
-            metrics: new MonteCarloSimulationMetrics(
-                finalEquity: new MonteCarloEquityMetrics(...$nativeResult['metrics']['finalEquity']),
-                maximumDrawdownPercent: new MonteCarloDrawdownMetrics(...$nativeResult['metrics']['maximumDrawdownPercent']),
-                maximumDrawdownAmount: new MonteCarloDrawdownMetrics(...$nativeResult['metrics']['maximumDrawdownAmount']),
-                probabilityOfLoss: $nativeResult['metrics']['probabilityOfLoss'],
-                probabilityOfDrawdown: $nativeResult['metrics']['probabilityOfDrawdown'],
-            ),
-            finalEquities: Vec::fromArray(array_map(static fn (int|float $value): float => (float) $value, $nativeResult['equities'])),
-            maximumDrawdownsPercent: Vec::fromArray(array_map(static fn (int|float $value): float => (float) $value, $nativeResult['drawdowns'])),
-            maximumDrawdownsAmount: Vec::fromArray(array_map(static fn (int|float $value): float => (float) $value, $nativeResult['drawdownAmounts'])),
-            finalEquityHistogram: $this->histogramBins($nativeResult['finalEquityHistogram']),
-            maximumDrawdownPercentHistogram: $this->histogramBins($nativeResult['maximumDrawdownPercentHistogram']),
-        );
-    }
-
-    /**
-     * @param  list<array{from: float, to: float, count: int}>  $bins
-     * @return Vec<MonteCarloHistogramBin>
-     */
-    private function histogramBins(array $bins): Vec
-    {
-        return Vec::fromArray($bins)->map(
-            static fn (array $bin): MonteCarloHistogramBin => new MonteCarloHistogramBin(
-                from: $bin['from'],
-                to: $bin['to'],
-                count: $bin['count'],
-            ),
+        return $this->resultFromDistributions(
+            $nativeResult['equities'],
+            $nativeResult['drawdowns'],
+            $nativeResult['drawdownAmounts'],
+            $config,
+            $nativeResult['tradesPerSimulation'],
         );
     }
 

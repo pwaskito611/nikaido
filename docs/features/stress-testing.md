@@ -13,6 +13,14 @@ The result request accepts optional numeric `stress_x >= 0`. The process
 rejects non-finite or negative values and non-finite scaled excursions; there
 is no configured upper bound on `x`. `x = 0` leaves baseline exits unchanged.
 
+The Rust backtest runtime records adverse and favorable executable-price
+extremes for open positions, plus the observations nearest configured
+stop-loss and take-profit levels. Long positions use bid prices and short
+positions use ask prices, with mid-price fallback when the executable quote is
+unavailable. Existing backtests are not backfilled; rerun them to generate
+these observations before expecting fluctuation stress to change their
+results.
+
 ## Scenario construction
 
 For each closed order with a close date, close price, and available excursion:
@@ -51,32 +59,41 @@ to the stored quote observations. The width is split evenly: bid is reduced by
 half and ask is increased by half. Pair pip size follows the existing FX
 convention (0.0001, or 0.01 for JPY quotes).
 
-When bid/ask data exists, the result reports the quantity-weighted entry spread
-and the minimum and maximum observed spread from the first entry fill through
-the actual exit phase (or the final recorded event for an open position). It
-also reports added entry/exit cost and whether the widened adverse quote reaches
-the stop-loss. The stop check uses the recorded adverse executable quote
-(bid-low for longs, ask-high for shorts); it does not construct a new candle
-path or rerun the strategy.
+For new runs, the runtime stores a compact per-position spread summary:
+quantity-weighted spread at actual entry fills, minimum and maximum observed
+spread while the position is open, and quote-availability status. Spread
+stress uses that summary rather than retaining every `none` decision or
+reconstructing a quote series. Older persisted runs can still use their
+recorded intrabar quote decisions. The report also includes added entry/exit
+cost and whether the widened adverse quote reaches the stop-loss. The stop
+check uses the recorded adverse executable price (bid-side for longs,
+ask-side for shorts); it does not construct a new candle path or rerun the
+strategy.
 
 `synthetic_spread=1` allows evaluation when quote observations are absent. In
 that case the baseline spread is treated as zero and the configured addition is
-used as the synthetic spread. With observed quotes, the same addition widens
-the observed spread. Without quote observations or synthetic mode, the form
-reports a validation error. Failed and portfolio-rejected entries are excluded.
+used as the synthetic spread; OHLC price extremes do not supply a synthetic
+bid/ask width. With observed quotes, the same addition widens the observed
+spread. Without quote observations or synthetic mode, the form reports a
+validation error. Failed and portfolio-rejected entries are excluded.
 
 Spread stress is incremental to the stored baseline: original entry/exit
 quotes, slippage, and trade costs are not applied a second time. This is a
 fixed-width scenario, not a reconstruction of changing market liquidity, and
 P/L remains in each pair's reported quote/account units without FX conversion.
-For persisted pair and overall result pages, the native evaluation module
-loads persisted results and calculates this scenario in one key/configuration
-request. Session-only backtest results use native in-memory evaluation
-operations as well. Laravel validates inputs and maps the returned summary and
-trade rows; it does not calculate the stress scenario in PHP. The persisted
-overall result-page operation has a 16 MiB source-data guard, but that limit is
-not a spread-stress response cap. Native response buffers grow when required
-to preserve returned trade details.
+On persisted pair and overall pages, the evaluation pipeline loads normalized
+results before sending prepared result data to the spread-stress service; that
+service does not query the database. Overall evaluation includes orders from
+all successful pair runs and retains each order's pair identity, so spread
+stress evaluates and attributes trades using that pair's pip size. The overall
+page omits per-candle decisions, but new runs' compact spread summaries still
+support this calculation. Older results without summaries can fall back to
+their stored quote decisions. Session-only results use native in-memory
+evaluation operations. Laravel validates inputs and maps the returned summary
+and trade rows; it does not calculate the stress scenario in PHP. The
+persisted overall result-page operation has a 16 MiB source-data guard, but
+that limit is not a spread-stress response cap. Native response buffers grow
+when required to preserve returned trade details.
 
 ## Output metrics and edge behavior
 

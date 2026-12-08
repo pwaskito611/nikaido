@@ -63,12 +63,18 @@ requires `status = active`.
 | Model/table | Schema and behavior |
 |---|---|
 | [`MarketTypeBacktestRun`](../../laravel/app/Feature/Backtest/Model/MarketTypeBacktestRun.php) / `market_type_backtest_run` | `id`, nullable `market_type_id`, `market_type_name` string(50), `configuration` JSON, `total_pairs` unsigned integer default 0, `status` string(32), nullable `started_at`/`completed_at`, and Laravel timestamps. `configuration` is cast to array, `total_pairs` to integer, and times to datetime. Has many pair runs by `run_id`. A null `market_type_id` denotes an All Categories run; the ID is not a foreign key. |
-| [`MarketTypeBacktestPairRun`](../../laravel/app/Feature/Backtest/Model/MarketTypeBacktestPairRun.php) / `market_type_backtest_pair_run` | `id`, `run_id`, `pair_id`, `pair_name` string(32), `status` string(32), nullable JSON `result`, nullable text `failure_message`, nullable `started_at`/`completed_at`, and Laravel timestamps. `result` is cast to array and times to datetime. Unique on `(run_id, pair_id)`; indexes cover `run_id`, `(run_id, id)`, and `status`. Belongs to a parent run by `run_id`. |
+| [`MarketTypeBacktestPairRun`](../../laravel/app/Feature/Backtest/Model/MarketTypeBacktestPairRun.php) / `market_type_backtest_pair_run` | `id`, `run_id`, `pair_id`, `pair_name` string(32), `status` string(32), nullable text `failure_message`, nullable `started_at`/`completed_at`, and Laravel timestamps. Times are cast to datetime. Unique on `(run_id, pair_id)`; indexes cover `run_id`, `(run_id, id)`, and `status`. Belongs to a parent run by `run_id`. Successful results are stored in the normalized pair-summary, order, fill, decision, observation, trade-cost, and cash-flow tables. |
 
 The pair-run `run_id` is the market-data-related schema's explicit foreign
 key: it references `market_type_backtest_run.id` and cascades on parent-run
-deletion. `pair_id` is not a foreign key. Pair results are JSON snapshots,
+deletion. `pair_id` is not a foreign key. Pair results are stored as normalized
+rows keyed by `pair_run_id`,
 not live relationships to the pair's later market-data rows.
+The pair summary includes `evaluated_candle_count`, independent of the sparse
+decision table. Order history includes nullable `entry_spread`,
+`minimum_spread`, and `maximum_spread` values plus nullable
+`has_observed_spread`; these compact observations support spread stress while
+allowing older rows without summaries to fall back to their decision records.
 
 ## Laravel support tables
 

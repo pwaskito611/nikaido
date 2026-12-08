@@ -97,10 +97,12 @@ nor losses.
 
 The separate spread stress test adds a fixed width in pips to recorded spreads
 and shows added entry/exit cost, entry and running-position spread ranges, and
-whether the widened adverse quote reaches a stop-loss. Synthetic mode treats a
-missing baseline spread as zero so the selected addition can be evaluated
-without bid/ask history. It is a deterministic sensitivity scenario, not a
-forecast of future spreads or liquidity.
+whether the widened adverse quote reaches a stop-loss. On an overall multi-pair
+result it includes trades from all successful pair runs, attributes each trade
+to its pair, and uses that pair's pip size. Synthetic mode treats a missing
+baseline spread as zero so the selected addition can be evaluated without
+bid/ask history. It is a deterministic sensitivity scenario, not a forecast of
+future spreads or liquidity.
 
 ## Cluster and Monte Carlo analyses
 

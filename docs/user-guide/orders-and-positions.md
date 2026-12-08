@@ -34,11 +34,12 @@ timestamp, quantity, price, and price source; entry and exit fills are separate
 records. The order also retains requested and filled quantities, cancelled
 remainders, cost totals, risk amounts, and its exit reason.
 
-`entry_order_status` in decision output can be `pending`,
-`partially_filled`, `filled`, or `cancelled`, depending on the limit/partial
-fill path. These are entry-status labels, not a complete broker-style order
-state machine. A pending limit can be filled on a later candle or cancelled
-when a `Close` decision cancels that unfilled pending entry. When a backtest ends before the limit triggers, the entry remains unfilled.
+`entry_order_status` in decision output can be `pending`, `partial`, `filled`,
+`cancelled`, or `rejected`, depending on the entry path. These are simulation
+statuses, not a complete order state machine. A pending limit can be filled on
+a later candle or cancelled when a `Close` decision cancels that unfilled
+pending entry. When a backtest ends before the limit triggers, the entry remains
+unfilled.
 
 The order output reports entry and exit statuses, requested, filled, and
 remaining quantities, and aggregate fill ratios. Each recorded fill also
@@ -54,6 +55,12 @@ rejected rather than substituted. The default unfilled policy keeps a
 remainder for later eligible candles; `cancel` records the remainder as
 cancelled. For exits, cancellation does not close the exposure: the
 still-open quantity waits for a later exit trigger.
+
+Each entry fill must meet the pair's configured minimum quantity after
+conversion to position units. A sub-minimum first fill rejects the entry
+without recording a fill. If a later fill attempt is below minimum after an
+earlier fill was accepted, the remaining entry quantity is cancelled while
+the already-filled position stays open.
 
 An entry order represents the simulated trade position; it is not a separate
 exchange order ledger. Multiple entry/exit fills can belong to the same order.

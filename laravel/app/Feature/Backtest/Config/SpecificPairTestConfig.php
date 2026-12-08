@@ -37,6 +37,9 @@ class SpecificPairTestConfig
         public readonly PartialFillConfig $partialFill = new PartialFillConfig,
         public readonly TradeCostConfig $tradeCosts = new TradeCostConfig,
         public readonly bool $includeCashFlows = false,
+        public readonly int $cpuProcessCount = 1,
+        public readonly bool $useFundamentals = true,
+        public readonly bool $useRelatedPairs = true,
     ) {
         if ($activeFrom instanceof ActiveTradingSchedule) {
             if ($activeUntil !== null) {
@@ -73,6 +76,10 @@ class SpecificPairTestConfig
 
         if ($marketPairId !== null && $marketPairId < 1) {
             throw new InvalidArgumentException('The market pair ID must be a positive integer.');
+        }
+
+        if ($cpuProcessCount < 1 || $cpuProcessCount > 64) {
+            throw new InvalidArgumentException('CPU process count must be between 1 and 64.');
         }
 
         if (! is_finite($initialCapital) || $initialCapital <= 0) {

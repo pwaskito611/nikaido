@@ -148,6 +148,7 @@ class AnalyzeBacktestResultsActionTest extends TestCase
                 'configuration' => ['capital_mode' => 'shared'],
                 'marketTypeName' => 'Forex',
             ],
+            ['results' => [], 'order_history' => []],
         );
     }
 
@@ -173,18 +174,24 @@ class AnalyzeBacktestResultsActionTest extends TestCase
         );
     }
 
-    public function test_persisted_overall_spread_stress_passes_only_source_metadata_to_native_process(): void
+    public function test_persisted_overall_spread_stress_passes_the_prepared_result_to_native_process(): void
     {
         $native = $this->createMock(NativeEngine::class);
         $native->expects($this->once())
             ->method('evaluate')
             ->with('persisted_spread_stress', [
-                'run_id' => 27,
-                'pair_run_id' => 0,
+                'result_json' => $this->callback(
+                    static fn (string $json): bool => json_decode($json, true) === [
+                        'result' => [
+                            'pair' => 'EUR/USD',
+                            'initial_capital' => 10000.0,
+                            'results' => [],
+                            'order_history' => [],
+                        ],
+                    ],
+                ),
                 'addition_pips' => 0.5,
                 'synthetic' => true,
-                'configuration_json' => '{"capital_mode":"shared"}',
-                'market_type_name' => 'Forex',
                 'output_capacity_limit' => 32 * 1024 * 1024,
             ])
             ->willThrowException(new \LogicException('Persisted spread route reached.'));
@@ -207,6 +214,12 @@ class AnalyzeBacktestResultsActionTest extends TestCase
                 'pairRunId' => null,
                 'configuration' => ['capital_mode' => 'shared'],
                 'marketTypeName' => 'Forex',
+            ],
+            persistedEvaluationResult: [
+                'pair' => 'EUR/USD',
+                'initial_capital' => 10000.0,
+                'results' => [],
+                'order_history' => [],
             ],
         );
     }

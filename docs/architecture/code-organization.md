@@ -2,34 +2,27 @@
 
 Laravel-facing application code is organized by capability under
 [`laravel/app/Feature/`](../../laravel/app/Feature/). Its Laravel-specific
-platform adapters live in `laravel/app/Platform/`. Strategy implementation and
-C++ types live under [`src/`](../../src/); native backtest/evaluation modules,
-plugin loading, shared primitives, and the internal C ABI are organized under
-[`native/`](../../native/). This is the current PHP namespace and route
-layout; older examples using `app/feature/` or `Engine`/`Workbench`
-namespaces are not current source paths.
+platform adapters live in `laravel/app/Platform/`. The Rust strategy library
+lives under root [`src/`](../../src/) and is called by the active backtest
+service. Active microservices and the Rust control plane live under
+[`native/`](../../native/). The backtest service, including its built-in Rust
+strategy, is [`native/modules/backtest/backtest/`](../../native/modules/backtest/backtest/).
+The active runtime calls the strategy directly; there is no strategy plugin
+ABI or FFI adapter. This is separate from the current PHP namespace and route
+layout; older examples using `app/feature/` or `Engine`/`Workbench` namespaces
+are not current source paths.
 
-The native C++ modules follow feature-first slicing with layers inside each
-feature. [`native/modules/backtest/`](../../native/modules/backtest/) owns
-backtest computations and strategy-event iteration, while
-[`native/modules/evaluation/`](../../native/modules/evaluation/) owns
-evaluation pages, performance metrics, Monte Carlo, and stress calculations.
-Shared primitives live under
-[`native/shared/`](../../native/shared/) and the versioned C ABI integration
-lives under [`native/platform/ffi/`](../../native/platform/ffi/).
-Shared CMake settings live under [`native/cmake/`](../../native/cmake/), and
-vendored dependencies live under [`native/third-party/`](../../native/third-party/).
-[`src/main.cpp`](../../src/main.cpp) calculates one strategy event, and the
-native backtest runtime advances events while maintaining order and capital
-state.
+[`native/control-plane/`](../../native/control-plane/) routes requests to the
+independent Rust services. [`native/modules/evaluation/`](../../native/modules/evaluation/)
+owns the evaluation service and its calculations.
 
 Laravel's bootstrap, configuration, routes, database resources, public entry
 point, views, runtime storage, and PHPUnit suites live under `laravel/`.
 Laravel's public and Artisan entry points load
 `laravel/bootstrap/app.php`; root `artisan` delegates administrative
 commands to `laravel/artisan`. The root Composer project maps `App\` to
-`laravel/app/` and `Nikaido\` to `src/`; the root `.env` is loaded regardless
-of working directory.
+`laravel/app/` and `Nikaido\Strategy\` to Laravel strategy contracts; the root
+`.env` is loaded regardless of working directory.
 
 ## Feature responsibilities
 
@@ -71,8 +64,9 @@ that every operation must pass through every type of component.
   entry points. For example,
   [`LoadBacktestSetupPageAction`](../../laravel/app/Feature/Backtest/Action/LoadBacktestSetupPageAction.php)
   assembles lists through MarketPairs, MarketTypes, and Timeframes Actions;
-  `RunConfiguredPairBacktestAction` prepares a native CLI request, and the
-  C++ backtest module owns market-data loading and simulation.
+  `RunConfiguredPairBacktestAction` prepares and dispatches the Rust CLI
+  request, and the Rust backtest service owns market-data loading and
+  simulation.
 - **Repositories** contain Eloquent reads and persistence operations. They
   load relationships, filter/order records, map storage results, and expose
   operations such as pair candle selection or batched candle import. For
@@ -97,11 +91,9 @@ that every operation must pass through every type of component.
 - **Execution helpers** under `Backtest/Execution/` implement execution
   mechanics such as fixed slippage and partial fills, called by the
   simulation process.
-- **Strategy plugin**: the standalone native engine loads the configured
-  strategy library through the versioned plugin ABI and calls the C++ strategy
-  entry point in `src/main.cpp`. Strategy decisions and state remain in
-  `src/Strategy/`; Laravel starts the engine through the versioned JSON CLI
-  contract. The Workbench currently has no strategy selector.
+- **Strategy**: the backtest service calls the root `nikaido-strategy` Rust
+  library for each intrabar event. The Workbench currently has no strategy
+  selector.
 - **External market-data feed** enters through the authenticated push API in
   the DataImport feature. The Workbench issues a temporary bearer token for a
   selected pair and timeframe; a client is responsible for retrieving and

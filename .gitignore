@@ -1,4 +1,5 @@
 *.log
+/logs/native_error.log
 .DS_Store
 .env
 .env.backup
@@ -25,6 +26,7 @@
 /native/backtest-engine/build/
 /native/backtest-engine/build-*/
 /native/backtest-engine/output/*
+/native/**/target/
 /vendor
 Homestead.json
 Homestead.yaml

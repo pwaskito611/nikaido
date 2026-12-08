@@ -68,7 +68,7 @@ class MonteCarloSimulationDomainTest extends TestCase
         $this->assertSame($first, $second);
     }
 
-    public function test_persisted_pair_results_use_native_distribution_summaries_and_histograms(): void
+    public function test_persisted_pair_results_build_summaries_and_histograms_from_native_distributions(): void
     {
         $native = $this->createMock(NativeEngine::class);
         $native->expects($this->once())
@@ -89,22 +89,6 @@ class MonteCarloSimulationDomainTest extends TestCase
                 'drawdowns' => [0.0, 5.0],
                 'drawdownAmounts' => [0.0, 5.0],
                 'tradesPerSimulation' => 3,
-                'metrics' => [
-                    'finalEquity' => [
-                        'median' => 110.0,
-                        'mean' => 110.0,
-                        'p5' => 101.0,
-                        'p25' => 105.0,
-                        'p75' => 115.0,
-                        'p95' => 119.0,
-                    ],
-                    'maximumDrawdownPercent' => ['median' => 2.5, 'p95' => 4.75, 'worst' => 5.0],
-                    'maximumDrawdownAmount' => ['median' => 2.5, 'p95' => 4.75, 'worst' => 5.0],
-                    'probabilityOfLoss' => 50.0,
-                    'probabilityOfDrawdown' => 0.0,
-                ],
-                'finalEquityHistogram' => $this->histogramCounts([1, 1]),
-                'maximumDrawdownPercentHistogram' => $this->histogramCounts([1, 1]),
             ]);
 
         $result = (new MonteCarloSimulationProcess($native))->executePersistedPair(
@@ -123,7 +107,9 @@ class MonteCarloSimulationDomainTest extends TestCase
         $histogramCounts = $result->finalEquityHistogram->map(
             static fn ($bin): int => $bin->count,
         )->toArray();
-        $this->assertSame([1, 1], array_slice($histogramCounts, 0, 2));
+        $this->assertSame(1, $histogramCounts[0]);
+        $this->assertSame(0, $histogramCounts[1]);
+        $this->assertSame(1, $histogramCounts[9]);
     }
 
     public function test_persisted_overall_results_send_run_metadata_to_native(): void
@@ -149,22 +135,6 @@ class MonteCarloSimulationDomainTest extends TestCase
                 'drawdowns' => [0.0, 0.0],
                 'drawdownAmounts' => [0.0, 0.0],
                 'tradesPerSimulation' => 2,
-                'metrics' => [
-                    'finalEquity' => [
-                        'median' => 152.0,
-                        'mean' => 152.0,
-                        'p5' => 152.0,
-                        'p25' => 152.0,
-                        'p75' => 152.0,
-                        'p95' => 152.0,
-                    ],
-                    'maximumDrawdownPercent' => ['median' => 0.0, 'p95' => 0.0, 'worst' => 0.0],
-                    'maximumDrawdownAmount' => ['median' => 0.0, 'p95' => 0.0, 'worst' => 0.0],
-                    'probabilityOfLoss' => 0.0,
-                    'probabilityOfDrawdown' => 0.0,
-                ],
-                'finalEquityHistogram' => $this->histogramCounts([2]),
-                'maximumDrawdownPercentHistogram' => $this->histogramCounts([2]),
             ]);
 
         $result = (new MonteCarloSimulationProcess($native))->executePersistedOverall(

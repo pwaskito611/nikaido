@@ -25,6 +25,10 @@ final readonly class PortfolioOrderDetails
      * @param  Option<PortfolioOrderExtreme>  $closestToTakeProfit
      * @param  Option<PortfolioOrderExtreme>  $adverseExtreme
      * @param  Option<PortfolioOrderExtreme>  $favorableExtreme
+     * @param  Option<float>  $entrySpread
+     * @param  Option<float>  $minimumSpread
+     * @param  Option<float>  $maximumSpread
+     * @param  Option<bool>  $hasObservedSpread
      */
     private function __construct(
         public StrategySignal $signal,
@@ -41,6 +45,10 @@ final readonly class PortfolioOrderDetails
         public Option $closestToTakeProfit,
         public Option $adverseExtreme,
         public Option $favorableExtreme,
+        public Option $entrySpread,
+        public Option $minimumSpread,
+        public Option $maximumSpread,
+        public Option $hasObservedSpread,
         public string $entryStatus,
         public string $exitStatus,
         public int|float|string $strategyQuantity,
@@ -118,6 +126,10 @@ final readonly class PortfolioOrderDetails
             ),
             adverseExtreme: PortfolioOrderExtreme::fromPersistedValue($order['adverse_extreme'] ?? null, 'adverse_extreme'),
             favorableExtreme: PortfolioOrderExtreme::fromPersistedValue($order['favorable_extreme'] ?? null, 'favorable_extreme'),
+            entrySpread: self::optionalNumber($order, 'entry_spread'),
+            minimumSpread: self::optionalNumber($order, 'minimum_spread'),
+            maximumSpread: self::optionalNumber($order, 'maximum_spread'),
+            hasObservedSpread: self::optionalBoolean($order, 'has_observed_spread'),
             entryStatus: $entryStatus,
             exitStatus: $exitStatus,
             strategyQuantity: $strategyQuantity,
@@ -156,6 +168,10 @@ final readonly class PortfolioOrderDetails
             'favorable_extreme' => $this->favorableExtreme->map(
                 static fn (PortfolioOrderExtreme $extreme): array => $extreme->toArray(),
             )->getOrNull(),
+            'entry_spread' => $this->entrySpread->getOrNull(),
+            'minimum_spread' => $this->minimumSpread->getOrNull(),
+            'maximum_spread' => $this->maximumSpread->getOrNull(),
+            'has_observed_spread' => $this->hasObservedSpread->getOrNull(),
             'strategy_quantity' => $this->strategyQuantity,
             'quantity_unit' => $this->quantityUnit->value,
             'quantity_multiplier' => $this->quantityMultiplier,
@@ -190,6 +206,20 @@ final readonly class PortfolioOrderDetails
         }
 
         return Option::some((float) $value);
+    }
+
+    /** @param array<string, mixed> $order */
+    private static function optionalBoolean(array $order, string $field): Option
+    {
+        $value = $order[$field] ?? null;
+        if ($value === null) {
+            return Option::none();
+        }
+        if (! is_bool($value)) {
+            throw new UnexpectedValueException("Portfolio order {$field} must be boolean when present.");
+        }
+
+        return Option::some($value);
     }
 
     /** @param array<string, mixed> $order */

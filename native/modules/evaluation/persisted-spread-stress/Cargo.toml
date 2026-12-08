@@ -1,0 +1,43 @@
+[package]
+name = "persisted-spread-stress"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "persisted_spread_stress"
+path = "src/lib.rs"
+
+[[bin]]
+name = "persisted-spread-stress"
+path = "src/main.rs"
+test = false
+bench = false
+
+[[test]]
+name = "calculate_persisted_spread_stress_test"
+path = "tests/unit/process/calculate_persisted_spread_stress_test.rs"
+
+[[test]]
+name = "calculate_persisted_spread_stress_action_test"
+path = "tests/unit/action/calculate_persisted_spread_stress_action_test.rs"
+
+[[test]]
+name = "cli_contract"
+path = "tests/contract/cli_contract.rs"
+
+[dependencies]
+serde = { version = "=1", features = ["derive"] }
+serde_json = "=1"
+
+[lints.rust]
+unsafe_code = "deny"
+warnings = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+indexing_slicing = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"

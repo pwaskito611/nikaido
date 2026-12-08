@@ -410,9 +410,9 @@
                         <td class="mono">{{ ! empty($order['portfolio_entry_rejected']) ? 'REJECTED' : ($order['close_date'] ?? 'OPEN') }}</td>
                         <td class="mono">{{ number_format($order['entry_price'], 6) }}<span class="table-meta">{{ strtoupper($order['entry_price_source']) }}</span></td>
                         <td class="mono">{{ number_format($order['stop_loss'], 6) }}</td>
-                        <td class="mono">@if ($order['closest_to_stop_loss']){{ number_format($order['closest_to_stop_loss']['price'], 6) }}<span class="table-meta">{{ strtoupper($order['closest_to_stop_loss']['source']) }} · {{ number_format($order['closest_to_stop_loss']['distance'], 6) }}</span>@else <span class="muted">—</span> @endif</td>
+                        <td class="mono">@if (! empty($order['closest_to_stop_loss'])){{ number_format($order['closest_to_stop_loss']['price'], 6) }}<span class="table-meta">{{ strtoupper($order['closest_to_stop_loss']['source']) }} · {{ number_format($order['closest_to_stop_loss']['distance'], 6) }}</span>@else <span class="muted">—</span> @endif</td>
                         <td class="mono">{{ number_format($order['take_profit'], 6) }}</td>
-                        <td class="mono">@if ($order['closest_to_take_profit']){{ number_format($order['closest_to_take_profit']['price'], 6) }}<span class="table-meta">{{ strtoupper($order['closest_to_take_profit']['source']) }} · {{ number_format($order['closest_to_take_profit']['distance'], 6) }}</span>@else <span class="muted">—</span> @endif</td>
+                        <td class="mono">@if (! empty($order['closest_to_take_profit'])){{ number_format($order['closest_to_take_profit']['price'], 6) }}<span class="table-meta">{{ strtoupper($order['closest_to_take_profit']['source']) }} · {{ number_format($order['closest_to_take_profit']['distance'], 6) }}</span>@else <span class="muted">—</span> @endif</td>
                         <td class="mono">{{ number_format($order['risk_amount'], 2) }}<span class="table-meta">{{ number_format($order['capital_at_open'], 2) }} capital · {{ number_format($order['requested_risk_amount'] ?? $order['risk_amount'], 2) }} loss at stop</span></td>
                         <td class="mono">{{ number_format($order['position_size'], 8) }} / {{ number_format($order['requested_position_size'] ?? $order['position_size'], 8) }}<span class="table-meta">filled / requested · strategy quantity {{ number_format($order['strategy_quantity'] ?? $order['requested_position_size'] ?? $order['position_size'], 8) }} {{ ($order['quantity_unit'] ?? 'units') === 'contract' ? 'contract(s)' : ((($order['quantity_unit'] ?? 'units') === 'lot') ? 'lot(s)' : 'unit(s)') }} @if (($order['quantity_unit'] ?? 'units') === 'contract') × {{ number_format($order['quantity_multiplier'] ?? 1, 8) }} quote-currency units per price point per contract @elseif (($order['quantity_unit'] ?? 'units') === 'lot') × {{ number_format($order['quantity_multiplier'] ?? 1, 8) }} units per lot @endif · {{ number_format($order['remaining_position_size'] ?? 0, 8) }} open · {{ number_format($order['remaining_entry_quantity'] ?? 0, 8) }} entry pending</span></td>
                         <td class="mono">
@@ -462,7 +462,7 @@
                         <td class="mono">{{ $result['take_profit'] !== null ? number_format($result['take_profit'], 6) : '—' }}</td>
                     </tr>
                 @empty
-                    <tr><td colspan="{{ isset($decisions->items()[0]['pair']) ? 8 : 7 }}" class="empty-table">No prices are available within the selected active schedule.</td></tr>
+                    <tr><td colspan="{{ isset($decisions->items()[0]['pair']) ? 8 : 7 }}" class="empty-table">No non-none strategy decisions occurred within the selected active schedule.</td></tr>
                 @endforelse
                 </tbody>
             </table>

@@ -54,19 +54,20 @@ positive finite `capital_at_open` for every sampled trade. At the request
 boundary, the simulation fields are required when the Monte Carlo checkbox is
 enabled.
 
-The native C++ evaluation process uses `std::mt19937` initialized with the
-configured seed. The same ordered input, seed, and standard-library
-implementation produce repeatable samples. Seeded results are reproducible
-simulation outcomes, not evidence that the model's assumptions are valid.
+The standalone [Monte Carlo Rust service](../../native/modules/evaluation/monte-carlo/README.md)
+initializes its deterministic pseudorandom generator with the configured seed.
+The same ordered input and seed produce repeatable samples. Seeded results are
+reproducible simulation outcomes, not evidence that the model's assumptions are
+valid.
 
-For persisted evaluations, Laravel sends the run key and simulation settings
-to one native operation. Pair runs use the pair-run key. Overall runs use the
-overall run key, persisted run configuration, and market-type name; native
-code loads successful pair results, applies the existing overall capital
-combination, and samples the combined closed-order P&L without returning
-historical orders to PHP. Native code also returns the distributions,
-summary statistics, and histograms used by the page. The pair-run path and its
-sampling behavior are unchanged.
+For persisted pair evaluations, Laravel sends the run key and simulation
+settings to the standalone Monte Carlo service. It loads the successful pair
+result by run and pair-run IDs, then samples its closed orders. For persisted
+overall evaluations, Laravel sends the overall run key, persisted run
+configuration, and market-type name to the standalone Monte Carlo Rust
+service. The service loads successful pair results, applies the persisted
+overall evaluation rules, and samples the combined closed-order P&L without
+returning historical orders to PHP.
 
 ## Equity and drawdown calculations
 
@@ -104,9 +105,11 @@ intervals for future market returns.
 
 ## Verification and related documentation
 
-Native tests cover shuffle, bootstrap, reproducibility, compounded returns,
-drawdown summaries, and invalid samples in
-[`monte_carlo_tests.cpp`](../../native/modules/evaluation/tests/monte_carlo_tests.cpp).
+Rust service tests cover shuffle, bootstrap, reproducibility, compounded
+returns, drawdown summaries, and invalid samples in
+[`monte_carlo_test.rs`](../../native/modules/evaluation/monte-carlo/tests/unit/process/monte_carlo_test.rs)
+and the
+[`cli_contract.rs`](../../native/modules/evaluation/monte-carlo/tests/contract/cli_contract.rs).
 Laravel tests cover request/configuration behavior and result mapping in
 [`MonteCarloSimulationDomainTest`](../../laravel/tests/Unit/Engine/Domain/MonteCarloSimulationDomainTest.php)
 and

@@ -17,10 +17,31 @@ parameter sweep, alternate-data generation, or statistical significance
 test. The application calculates result summaries; it does not declare a
 strategy robust.
 
-Fluctuation stress, spread stress, cluster summaries, and Monte Carlo
-calculations run in the native C++ evaluation module. Laravel validates
-requests and adapts native results for the Workbench; it does not contain a
-parallel PHP calculation implementation.
+Fluctuation stress, spread stress, and cluster summaries run in Rust evaluation
+services. Monte Carlo calculations run in the standalone
+[`monte-carlo`](../../native/modules/evaluation/monte-carlo/README.md) service.
+Laravel validates requests and adapts native results for the Workbench; it does
+not contain a parallel PHP calculation implementation.
+
+Session spread-stress calculations and persisted spread-stress calculations
+run in the standalone
+[`persisted-spread-stress`](../../native/modules/evaluation/persisted-spread-stress/README.md)
+Rust service. Laravel supplies session results as JSON and reuses the prepared
+pair or overall result for persisted analysis, preserving the portfolio
+allocation and order normalization used by that page.
+
+Session and persisted fluctuation-stress calculations run in the standalone
+[`persisted-stress-metrics`](../../native/modules/evaluation/persisted-stress-metrics/README.md)
+Rust service. Laravel passes session results in the single-item `pair_runs`
+envelope and passes prepared pair or overall
+results for persisted analyses. The service does not load runs from the
+database.
+
+Persisted overall pages first combine successful pair-run records through the
+standalone [`persisted-overall-evaluation`](../../native/modules/evaluation/persisted-overall-evaluation/README.md)
+Rust service. Laravel keeps that complete combined result for persisted
+fluctuation and spread stress while the session evaluation-page service returns
+bounded order and decision pages.
 
 ## Baseline and comparison semantics
 
@@ -85,10 +106,11 @@ trades per simulation (1–10,000), positive initial capital, optional seed
 Exact Monte Carlo sampling behavior is documented in
 [Monte Carlo](monte-carlo.md).
 
-Relevant verification includes the native
-[`overall_evaluation_tests.cpp`](../../native/modules/evaluation/tests/overall_evaluation_tests.cpp)
-and
-[`monte_carlo_tests.cpp`](../../native/modules/evaluation/tests/monte_carlo_tests.cpp),
+Relevant verification includes the Rust overall-evaluation and Monte Carlo
+service tests
+([`combine_persisted_overall_evaluation_test.rs`](../../native/modules/evaluation/persisted-overall-evaluation/tests/unit/process/combine_persisted_overall_evaluation_test.rs),
+[`monte_carlo_test.rs`](../../native/modules/evaluation/monte-carlo/tests/unit/process/monte_carlo_test.rs)
+and [`cli_contract.rs`](../../native/modules/evaluation/monte-carlo/tests/contract/cli_contract.rs)),
 along with Laravel request/mapping tests such as
 [`AnalyzeBacktestResultsActionTest`](../../laravel/tests/Unit/Workbench/Actions/Backtests/AnalyzeBacktestResultsActionTest.php).
 Related: [Interpreting results](../user-guide/interpreting-results.md),

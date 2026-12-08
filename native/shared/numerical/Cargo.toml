@@ -1,0 +1,16 @@
+[package]
+name = "numerical"
+version = "0.1.0"
+edition = "2024"
+
+[profile.release]
+overflow-checks = true
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+todo = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"

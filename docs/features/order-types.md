@@ -52,7 +52,7 @@ trigger on that candle. There is no automatic close at the end of the data
 window.
 
 For active entry decisions, `entry_order_status` in the decision history may
-be `pending`, `partially_filled`, `filled`, or `cancelled`. The order record tracks entry/exit statuses, fill ratios, requested/filled/
+be `pending`, `partial`, `filled`, `cancelled`, or `rejected`. The order record tracks entry/exit statuses, fill ratios, requested/filled/
 remaining quantities, cancelled remainders, cost totals, and close reason.
 Each fill records its execution price and per-attempt quantity state.
 
@@ -65,6 +65,12 @@ capacity, while tick volume is rejected and never substituted. `keep` retries
 unfilled quantity on later eligible candles; `cancel` cancels the remainder.
 Cancelling an exit remainder leaves the remaining position open. Order-book
 depth, exchange queue position, and broker acceptance are not modeled.
+
+Each entry fill must meet the pair's configured minimum quantity after
+conversion to position units. A sub-minimum first fill rejects the entry. If a
+later fill attempt is below minimum after an earlier fill was accepted, the
+remaining entry quantity is cancelled and the already-filled position remains
+open.
 
 ## Competing operations and edge cases
 
@@ -83,10 +89,8 @@ results. Exact entry limit behavior is covered in
 
 ## Verification and related documentation
 
-Native order lifecycle and edge cases are covered in
-[`backtest_execution_tests.cpp`](../../native/modules/backtest/tests/backtest_execution_tests.cpp)
-and
-[`backtest_api_integration_tests.cpp`](../../native/modules/backtest/tests/backtest_api_integration_tests.cpp).
+Backtest order lifecycle and edge cases are covered in
+[`backtest_runtime_feature_test.rs`](../../native/modules/backtest/backtest/tests/feature/backtest_runtime_feature_test.rs).
 See also [orders and positions](../user-guide/orders-and-positions.md),
 [fees and execution](../user-guide/fees-and-execution.md), and
 [backtest engine](backtest-engine.md).

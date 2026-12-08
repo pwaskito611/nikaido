@@ -19,7 +19,7 @@ paths; they are intended for contributors, not as end-user feature procedures.
 - [Code organization](architecture/code-organization.md) — feature
   responsibilities and the roles of current application components.
 - [Testing architecture](architecture/testing-architecture.md) — PHPUnit and
-  CTest suites, test organization, configuration, and commands.
+  Cargo test suites, test organization, configuration, and commands.
 
 ## Technical References
 
@@ -35,14 +35,12 @@ surfaces, persisted schemas, and result structures.
 - [Metrics and results](reference/metrics-and-results.md) — API, Workbench,
   and persisted result structures; formulas remain in the canonical
   [Performance metrics](features/performance-metrics.md) page.
-- [C++ strategy and research engine](reference/cpp-strategy-and-research-engine.md) — the native strategy plugin, backtest/evaluation boundary, and build workflow.
-
 Installation and environment configuration are already covered by
 [Installation](getting-started/installation.md) and
-[Configuration](getting-started/configuration.md). The C++ strategy event
-contract and versioned plugin ABI are described in
-[Strategies](user-guide/strategies.md) and the
-[C++ strategy and research engine reference](reference/cpp-strategy-and-research-engine.md).
+[Configuration](getting-started/configuration.md). The built-in Rust strategy
+and backtest execution contract are described in
+[Strategies](user-guide/strategies.md) and
+[Backtest engine](features/backtest-engine.md).
 
 ## Concepts
 

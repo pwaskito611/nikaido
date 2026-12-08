@@ -134,6 +134,84 @@ class DatabaseMigrationsTest extends TestCase
         }
     }
 
+    public function test_normalized_backtest_indexes_use_mysql_safe_names(): void
+    {
+        $this->assertFalse(Schema::hasColumn('market_type_backtest_pair_run', 'result'));
+
+        foreach ([
+            'market_type_backtest_pair_summary',
+            'market_type_backtest_order_history',
+            'market_type_backtest_order_fill',
+            'market_type_backtest_order_observation',
+            'market_type_backtest_trade_cost',
+            'market_type_backtest_decision',
+            'market_type_backtest_cash_flow',
+        ] as $table) {
+            foreach (Schema::getIndexes($table) as $index) {
+                $this->assertLessThanOrEqual(
+                    64,
+                    strlen($index['name']),
+                    "Index name exceeds MySQL limit: {$index['name']}",
+                );
+            }
+        }
+    }
+
+    public function test_pair_result_migration_drops_the_legacy_json_column(): void
+    {
+        Schema::table('market_type_backtest_pair_run', function ($table): void {
+            $table->json('result')->nullable();
+        });
+
+        $migration = require database_path(
+            'migrations/2026_12_07_000000_drop_result_json_from_market_type_backtest_pair_run.php',
+        );
+        $migration->up();
+
+        $this->assertFalse(Schema::hasColumn('market_type_backtest_pair_run', 'result'));
+    }
+
+    public function test_normalized_backtest_migration_recreates_empty_partial_tables(): void
+    {
+        $migration = require database_path(
+            'migrations/2026_12_06_210000_create_normalized_market_type_backtest_results.php',
+        );
+        $migration->down();
+        Schema::create('market_type_backtest_pair_summary', function ($table): void {
+            $table->unsignedBigInteger('pair_run_id');
+        });
+
+        $migration->up();
+
+        $this->assertTrue(Schema::hasColumn('market_type_backtest_pair_summary', 'initial_capital'));
+        $this->assertTrue(Schema::hasTable('market_type_backtest_order_history'));
+        $this->assertTrue(Schema::hasTable('market_type_backtest_cash_flow'));
+    }
+
+    public function test_normalized_backtest_migration_preserves_data_in_partial_tables(): void
+    {
+        $migration = require database_path(
+            'migrations/2026_12_06_210000_create_normalized_market_type_backtest_results.php',
+        );
+        $migration->down();
+        Schema::create('market_type_backtest_pair_summary', function ($table): void {
+            $table->unsignedBigInteger('pair_run_id');
+        });
+        DB::table('market_type_backtest_pair_summary')->insert(['pair_run_id' => 42]);
+
+        try {
+            $migration->up();
+            $this->fail('Expected migration to preserve data in a partial table.');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString(
+                'market_type_backtest_pair_summary contains data',
+                $exception->getMessage(),
+            );
+        }
+
+        $this->assertDatabaseHas('market_type_backtest_pair_summary', ['pair_run_id' => 42]);
+    }
+
     public function test_all_category_backtest_migration_refuses_rollback_when_all_category_runs_exist(): void
     {
         DB::table('market_type_backtest_run')->insert([

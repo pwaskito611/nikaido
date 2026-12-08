@@ -1,0 +1,24 @@
+[package]
+name = "nikaido-strategy"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "nikaido_strategy"
+path = "src/lib.rs"
+
+[dependencies]
+numerical = { path = "../native/shared/numerical" }
+
+[lints.rust]
+unsafe_code = "deny"
+warnings = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+indexing_slicing = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"

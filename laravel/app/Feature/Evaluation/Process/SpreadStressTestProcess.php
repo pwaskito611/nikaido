@@ -20,31 +20,24 @@ final class SpreadStressTestProcess
     ) {}
 
     /**
-     * @param  array<string, mixed>|null  $configuration
      * @param  array<string, mixed>  $result
      */
     public function executePersisted(
-        int $runId,
-        ?int $pairRunId,
+        array $result,
         float $additionPips,
         bool $synthetic,
-        ?array $configuration = null,
-        ?string $marketTypeName = null,
     ): SpreadStressTestResult {
-        $result = ($this->native ?? new NativeEngine)->evaluate('persisted_spread_stress', [
-            'run_id' => $runId,
-            'pair_run_id' => $pairRunId ?? 0,
-            'addition_pips' => $additionPips,
-            'synthetic' => $synthetic,
-            'configuration_json' => json_encode(
-                $configuration ?? [],
+        $nativeResult = ($this->native ?? new NativeEngine)->evaluate('persisted_spread_stress', [
+            'result_json' => json_encode(
+                ['result' => $result],
                 JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION,
             ),
-            'market_type_name' => $marketTypeName ?? '',
+            'addition_pips' => $additionPips,
+            'synthetic' => $synthetic,
             'output_capacity_limit' => 32 * 1024 * 1024,
         ]);
 
-        return $this->mapNativeResult($result);
+        return $this->mapNativeResult($nativeResult);
     }
 
     /**
@@ -55,9 +48,9 @@ final class SpreadStressTestProcess
         float $additionPips,
         bool $synthetic,
     ): SpreadStressTestResult {
-        $nativeResult = ($this->native ?? new NativeEngine)->evaluate('session_spread_stress', [
+        $nativeResult = ($this->native ?? new NativeEngine)->evaluate('persisted_spread_stress', [
             'result_json' => json_encode(
-                $result,
+                ['result' => $result],
                 JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION,
             ),
             'addition_pips' => $additionPips,
@@ -153,9 +146,16 @@ final class SpreadStressTestProcess
             $entryDate = $this->entryDate($payload);
             $closeDate = is_string($payload['close_date'] ?? null) ? $payload['close_date'] : null;
             [$startIndex, $endIndex] = $this->activeEventRange($events, $payload, $entryDate, $closeDate, $signal);
-            $activeSpreads = $this->activeSpreads($events, $startIndex, $endIndex);
-            $entrySpread = $this->entrySpread($events, $payload, $entryDate);
-            $hasObservedSpread = $activeSpreads !== [] || $entrySpread !== null;
+            $hasSpreadSummary = is_bool($payload['has_observed_spread'] ?? null);
+            $activeSpreads = $hasSpreadSummary
+                ? []
+                : $this->activeSpreads($events, $startIndex, $endIndex);
+            $entrySpread = $hasSpreadSummary
+                ? $this->optionalOrderValue($payload, 'entry_spread')
+                : $this->entrySpread($events, $payload, $entryDate);
+            $hasObservedSpread = $hasSpreadSummary
+                ? $payload['has_observed_spread']
+                : ($activeSpreads !== [] || $entrySpread !== null);
 
             if ($hasObservedSpread) {
                 $observedTradeCount++;
@@ -166,12 +166,14 @@ final class SpreadStressTestProcess
             $pairPipSize = $this->pipSize($pair, $customPipSize);
             $spreadAddition = $additionPips * $pairPipSize;
             $entrySpread ??= $synthetic ? 0.0 : null;
-            $minimumSpread = $activeSpreads === []
-                ? ($synthetic ? 0.0 : null)
-                : min($activeSpreads);
-            $maximumSpread = $activeSpreads === []
-                ? ($synthetic ? 0.0 : null)
-                : max($activeSpreads);
+            $minimumSpread = $hasSpreadSummary
+                ? $this->optionalOrderValue($payload, 'minimum_spread')
+                : ($activeSpreads === [] ? null : min($activeSpreads));
+            $maximumSpread = $hasSpreadSummary
+                ? $this->optionalOrderValue($payload, 'maximum_spread')
+                : ($activeSpreads === [] ? null : max($activeSpreads));
+            $minimumSpread ??= $synthetic ? 0.0 : null;
+            $maximumSpread ??= $synthetic ? 0.0 : null;
 
             $positionSize = $this->finiteOrderValue($payload, 'position_size', 0.0);
             $closedSize = $this->finiteOrderValue($payload, 'closed_position_size', 0.0);

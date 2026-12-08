@@ -19,7 +19,7 @@ class RunSpecificPairBacktestActionFeatureTest extends TestCase
     public function test_it_delegates_the_pair_and_timeframe_ids_to_the_native_engine(): void
     {
         $config = $this->config(marketPairId: 42, timeframeTypeId: 7);
-        $response = $this->response([['signal' => 'none']]);
+        $response = $this->response([['signal' => 'long']]);
         $engine = Mockery::mock(NativeEngine::class);
         $engine->shouldReceive('backtest')
             ->once()
@@ -60,7 +60,7 @@ class RunSpecificPairBacktestActionFeatureTest extends TestCase
         app(RunSpecificPairBacktestAction::class)->persist($config, 42, 9001);
     }
 
-    public function test_it_rejects_a_native_result_without_active_decisions(): void
+    public function test_it_rejects_a_native_result_without_evaluated_candles(): void
     {
         $config = $this->config(marketPairId: 42, timeframeTypeId: 7);
         $engine = Mockery::mock(NativeEngine::class);
@@ -79,6 +79,21 @@ class RunSpecificPairBacktestActionFeatureTest extends TestCase
                 $exception->errors()['from'][0],
             );
         }
+    }
+
+    public function test_it_accepts_evaluated_candles_when_no_strategy_decision_was_emitted(): void
+    {
+        $config = $this->config(marketPairId: 42, timeframeTypeId: 7);
+        $response = $this->response([], 3);
+        $engine = Mockery::mock(NativeEngine::class);
+        $engine->shouldReceive('backtest')
+            ->once()
+            ->with($config)
+            ->andReturn($response);
+        $this->app->instance(NativeEngine::class, $engine);
+
+        $this->assertSame([], app(RunSpecificPairBacktestAction::class)
+            ->execute($config)['result']['results']);
     }
 
     public function test_it_translates_native_pair_validation_errors(): void
@@ -135,13 +150,16 @@ class RunSpecificPairBacktestActionFeatureTest extends TestCase
      * @param  list<array<string, mixed>>  $results
      * @return array{schema_version: int, execution_key: string, status: string, result: array<string, mixed>}
      */
-    private function response(array $results): array
+    private function response(array $results, ?int $evaluatedCandleCount = null): array
     {
         return [
             'schema_version' => 1,
             'execution_key' => 'bt_test',
             'status' => 'completed',
-            'result' => ['results' => $results],
+            'result' => [
+                'results' => $results,
+                'evaluated_candle_count' => $evaluatedCandleCount ?? count($results),
+            ],
         ];
     }
 }

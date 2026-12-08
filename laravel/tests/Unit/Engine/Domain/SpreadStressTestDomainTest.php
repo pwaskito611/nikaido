@@ -18,12 +18,9 @@ class SpreadStressTestDomainTest extends TestCase
         $native->expects($this->once())
             ->method('evaluate')
             ->with('persisted_spread_stress', [
-                'run_id' => 27,
-                'pair_run_id' => 0,
+                'result_json' => '{"result":{"pair":"EUR\\/USD","results":[],"order_history":[]}}',
                 'addition_pips' => 1.0,
                 'synthetic' => true,
-                'configuration_json' => '{"capital_mode":"shared"}',
-                'market_type_name' => 'Forex',
                 'output_capacity_limit' => 32 * 1024 * 1024,
             ])
             ->willReturn([
@@ -55,13 +52,53 @@ class SpreadStressTestDomainTest extends TestCase
             ]);
 
         $result = (new SpreadStressTestProcess($native))
-            ->executePersisted(27, null, 1.0, true, ['capital_mode' => 'shared'], 'Forex')
+            ->executePersisted([
+                'pair' => 'EUR/USD',
+                'results' => [],
+                'order_history' => [],
+            ], 1.0, true)
             ->toArray();
 
         $this->assertSame(true, $result['synthetic']);
         $this->assertSame(0, $result['trades_with_observed_spread']);
         $this->assertSame(4, $result['trades'][0]['order_id']);
         $this->assertSame(9.9999, $result['trades'][0]['scenario_profit_loss']);
+    }
+
+    public function test_session_spread_stress_uses_the_rust_service_with_a_result_envelope(): void
+    {
+        $native = $this->createMock(NativeEngine::class);
+        $native->expects($this->once())
+            ->method('evaluate')
+            ->with('persisted_spread_stress', [
+                'result_json' => '{"result":{"pair":"EUR\\/USD","results":[],"order_history":[]}}',
+                'addition_pips' => 1.0,
+                'synthetic' => true,
+                'output_capacity_limit' => 8 * 1024 * 1024,
+            ])
+            ->willReturn([
+                'addition_pips' => 1.0,
+                'synthetic' => true,
+                'trades_with_observed_spread' => 0,
+                'additional_entry_cost' => 0.0,
+                'additional_exit_cost' => 0.0,
+                'baseline_net_profit_loss' => 0.0,
+                'scenario_net_profit_loss' => 0.0,
+                'stop_loss_touched_count' => 0,
+                'stop_loss_triggered_by_spread_count' => 0,
+                'trades' => [],
+            ]);
+
+        $result = (new SpreadStressTestProcess($native))
+            ->executeSessionResult([
+                'pair' => 'EUR/USD',
+                'results' => [],
+                'order_history' => [],
+            ], 1.0, true)
+            ->toArray();
+
+        $this->assertTrue($result['synthetic']);
+        $this->assertSame(0, $result['trades_with_observed_spread']);
     }
 
     public function test_it_measures_entry_and_running_spreads_and_detects_a_spread_induced_stop(): void
@@ -78,6 +115,23 @@ class SpreadStressTestDomainTest extends TestCase
         $this->assertEqualsWithDelta(-12.0, $trade->scenarioProfitLoss, 0.000001);
         $this->assertEqualsWithDelta(1.0, $result->additionalEntryCost + $result->additionalExitCost, 0.000001);
         $this->assertSame(1, $result->stopLossTriggeredBySpreadCount);
+    }
+
+    public function test_it_uses_persisted_spread_summary_when_intrabar_decisions_are_absent(): void
+    {
+        $backtest = $this->backtest();
+        $backtest['results'] = [];
+        $backtest['order_history'][0]['entry_spread'] = 0.2;
+        $backtest['order_history'][0]['minimum_spread'] = 0.2;
+        $backtest['order_history'][0]['maximum_spread'] = 0.4;
+        $backtest['order_history'][0]['has_observed_spread'] = true;
+
+        $result = $this->runSpreadStress($backtest, 1.0, false, 0.1);
+
+        $trade = $result->trades->first();
+        $this->assertEqualsWithDelta(2.0, $trade->entrySpreadPips, 0.000001);
+        $this->assertEqualsWithDelta(2.0, $trade->minimumSpreadPips, 0.000001);
+        $this->assertEqualsWithDelta(4.0, $trade->maximumSpreadPips, 0.000001);
     }
 
     public function test_synthetic_spread_works_without_bid_ask_quotes(): void

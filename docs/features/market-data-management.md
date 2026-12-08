@@ -75,11 +75,9 @@ loaded; it does not rewrite prices. A timeframe rename similarly relabels
 existing price rows, and backtest filtering remains by timeframe ID.
 
 Deleting or editing market prices can change future simulation input. Saved
-market-type run results contain copied configurations and pair result JSON;
-they are not recomputed when source records change. Single-pair result display
-uses the session workflow rather than a durable market-type-run record.
-Preserve source data and run assumptions separately when reproducibility is
-required.
+backtest runs retain their copied configuration and normalized result rows;
+they are not recomputed when source records change. Preserve source data and
+run assumptions separately when reproducibility is required.
 
 ## Consistency and failure behavior
 

@@ -162,11 +162,12 @@ and other dates are optional. Status is one of `announced`, `confirmed`,
 repeated feed submissions update the same event; events without an ID are
 matched by their event details when re-sent. No payout-currency field is
 accepted. Contract adjustments can be enabled before running a backtest; the
-option defaults to off. When enabled, the native backtest loads confirmed or
-paid events available by the run's point-in-time boundary and applies them on
-the ex-date to a position held before that candle is processed. Cash-flow
-events are not exposed as strategy inputs. Long and short positions receive
-opposite adjustments. The recognized amount is the per-underlying-unit
+option defaults to off. When enabled, the Rust backtest service loads confirmed
+or paid events available by the run's point-in-time boundary and applies them
+on the ex-date to a position held before that candle is processed. The built-in
+strategy does not receive cash-flow data; the runtime owns accounting.
+Long and short positions receive opposite adjustments.
+The recognized amount is the per-underlying-unit
 USD amount multiplied by the eligible normalized position quantity. Events
 announced after the ex-date, cancelled events, and positions first opened on
 the ex-date are not applied. Results report the net recognized adjustments

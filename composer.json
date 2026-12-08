@@ -26,7 +26,6 @@
             "App\\Feature\\": "laravel/app/Feature/",
             "App\\": "laravel/app/",
             "Nikaido\\Strategy\\": "laravel/app/Platform/Strategy/Contracts/",
-            "Nikaido\\": "src/",
             "Database\\Factories\\": "laravel/database/factories/",
             "Database\\Seeders\\": "laravel/database/seeders/"
         }
